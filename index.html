@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <title>DayLog — 1日の行動予定＆実績記録</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-left">
+        <div class="brand">
+          <img src="./icon.svg" alt="" class="brand-icon" width="32" height="32" />
+          <div class="brand-text">
+            <h1>DayLog</h1>
+            <span class="brand-sub">予定と実績のタイムライン</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <div class="date-nav" role="group" aria-label="日付ナビゲーション">
+          <button type="button" class="icon-btn" id="btnPrevDay" title="前日" aria-label="前日">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+          <button type="button" class="date-display-btn" id="btnOpenCalendar" aria-haspopup="dialog" title="カレンダーから日付を選択">
+            <span id="currentDateLabel">2026年12月11日</span>
+            <span id="currentWeekdayBadge" class="weekday-badge">金</span>
+          </button>
+          <button type="button" class="icon-btn" id="btnNextDay" title="翌日" aria-label="翌日">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+          <button type="button" class="btn-ghost-sm" id="btnToday">今日</button>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button type="button" class="btn-sync" id="btnSyncStatus" title="GitHubクラウド同期の設定・実行">
+          <span class="sync-icon" id="syncIcon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </span>
+          <span id="syncStatusLabel">同期設定</span>
+        </button>
+        <button type="button" class="btn-timer" id="btnTimerToggle" title="今の行動をリアルタイム計測して実績に記録">
+          <span class="timer-dot" id="timerDot"></span>
+          <span id="timerBtnLabel">計測開始</span>
+        </button>
+        <button type="button" class="icon-btn" id="btnTemplates" title="予定テンプレート" aria-label="予定テンプレート">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnDataMenu" title="データのバックアップ・出力・設定" aria-label="設定とデータ管理">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Live Timer Banner -->
+    <div class="live-timer-bar hidden" id="liveTimerBar">
+      <div class="live-timer-info">
+        <span class="pulse-dot"></span>
+        <span class="live-timer-title" id="liveTimerTitle">計測中...</span>
+        <span class="live-timer-clock" id="liveTimerClock">00:00:00</span>
+        <span class="live-timer-meta" id="liveTimerMeta">開始 09:30</span>
+      </div>
+      <div class="live-timer-actions">
+        <button type="button" class="btn-stop-timer" id="btnStopAndLog">終了して記録</button>
+        <button type="button" class="btn-cancel-timer" id="btnCancelTimer">破棄</button>
+      </div>
+    </div>
+
+    <!-- Quick Stats Strip -->
+    <section class="summary-strip" aria-label="1日のサマリー">
+      <div class="stat-pill stat-plan">
+        <span class="stat-label">予定合計</span>
+        <strong class="stat-value" id="statPlanTotal">0時間0分</strong>
+        <span class="stat-count" id="statPlanCount">0件</span>
+      </div>
+      <div class="stat-pill stat-log">
+        <span class="stat-label">実績合計</span>
+        <strong class="stat-value" id="statLogTotal">0時間0分</strong>
+        <span class="stat-count" id="statLogCount">0件</span>
+      </div>
+      <div class="stat-pill stat-diff">
+        <span class="stat-label">差分（実績 − 予定）</span>
+        <strong class="stat-value" id="statDiffTotal">±0分</strong>
+      </div>
+      <div class="strip-controls">
+        <label class="range-select-wrap" title="タイムラインの表示時間帯">
+          <span>表示範囲</span>
+          <select id="selectTimeRange">
+            <option value="5-24">5:00 〜 24:00</option>
+            <option value="0-24">0:00 〜 24:00</option>
+            <option value="6-23">6:00 〜 23:00</option>
+          </select>
+        </label>
+        <button type="button" class="btn-subtle" id="btnCopyAllToLog" title="この日の予定をすべて実績側へコピー">
+          予定 → 実績へ一括コピー
+        </button>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Desktop 3-column (Plan | Log | Insights), Mobile Tabbed -->
+    <main class="workspace" id="workspace" data-mobile-tab="both">
+      <!-- Timeline Container (Plan + Log side-by-side on PC, tabbed on Mobile) -->
+      <section class="timelines-panel">
+        <!-- Mobile Sub-switch inside timeline -->
+        <div class="mobile-view-header">
+          <div class="segmented-control" role="tablist" aria-label="表示切替">
+            <button type="button" class="seg-btn active" data-tab="plan" role="tab">行動予定</button>
+            <button type="button" class="seg-btn" data-tab="log" role="tab">実績記録</button>
+            <button type="button" class="seg-btn" data-tab="compare" role="tab">並列比較</button>
+          </div>
+        </div>
+
+        <!-- Column Headers -->
+        <div class="timeline-col-headers" id="timelineColHeaders">
+          <div class="time-gutter-header">時刻</div>
+          <div class="col-header col-header-plan" data-col="plan">
+            <div class="col-title-group">
+              <span class="col-dot dot-plan"></span>
+              <h2>行動予定 <span class="col-en">PLAN</span></h2>
+            </div>
+            <button type="button" class="btn-add-sm btn-add-plan" id="btnAddPlan">+ 予定</button>
+          </div>
+          <div class="col-header col-header-log" data-col="log">
+            <div class="col-title-group">
+              <span class="col-dot dot-log"></span>
+              <h2>実際の記録 <span class="col-en">LOG</span></h2>
+            </div>
+            <button type="button" class="btn-add-sm btn-add-log" id="btnAddLog">+ 記録</button>
+          </div>
+        </div>
+
+        <!-- Scrollable Synchronized Timeline Grid -->
+        <div class="timeline-scroll" id="timelineScroll">
+          <div class="timeline-grid" id="timelineGrid">
+            <!-- Time labels gutter -->
+            <div class="time-gutter" id="timeGutter"></div>
+
+            <!-- Plan Lane -->
+            <div class="timeline-lane lane-plan" id="lanePlan" data-lane="plan" aria-label="行動予定タイムライン">
+              <div class="lane-slots" id="slotsPlan"></div>
+              <div class="lane-events" id="eventsPlan"></div>
+            </div>
+
+            <!-- Actual Log Lane -->
+            <div class="timeline-lane lane-log" id="laneLog" data-lane="log" aria-label="実際の記録タイムライン">
+              <div class="lane-slots" id="slotsLog"></div>
+              <div class="lane-events" id="eventsLog"></div>
+            </div>
+
+            <!-- Current Time Indicator Line -->
+            <div class="now-line hidden" id="nowLine">
+              <span class="now-badge" id="nowBadge">09:35</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar / Mobile Insights Tab: Category Comparison + Reflection -->
+      <aside class="insights-panel" id="insightsPanel" aria-label="集計と振り返り">
+        <!-- Category Breakdown -->
+        <div class="card">
+          <div class="card-header">
+            <h3>カテゴリ別：予定 vs 実績</h3>
+            <span class="legend-inline">
+              <span class="legend-chip chip-plan">予定</span>
+              <span class="legend-chip chip-log">実績</span>
+            </span>
+          </div>
+          <div id="categoryChart" class="category-chart"></div>
+        </div>
+
+        <!-- Unplanned / Plan Achievement List -->
+        <div class="card">
+          <div class="card-header">
+            <h3>今日の予定リスト</h3>
+            <span class="card-badge" id="planCheckSummary">0 / 0 記録済</span>
+          </div>
+          <div id="planChecklist" class="plan-checklist"></div>
+        </div>
+
+        <!-- Daily Reflection -->
+        <div class="card">
+          <div class="card-header">
+            <h3>1日の振り返り</h3>
+            <span class="save-indicator" id="reflectionSaveStatus">自動保存</span>
+          </div>
+          <div class="rating-row">
+            <span class="rating-label">今日の満足度</span>
+            <div class="star-rating" id="dayRating" role="radiogroup" aria-label="今日の満足度">
+              <button type="button" class="star-btn" data-value="1" aria-label="1">★</button>
+              <button type="button" class="star-btn" data-value="2" aria-label="2">★</button>
+              <button type="button" class="star-btn" data-value="3" aria-label="3">★</button>
+              <button type="button" class="star-btn" data-value="4" aria-label="4">★</button>
+              <button type="button" class="star-btn" data-value="5" aria-label="5">★</button>
+            </div>
+          </div>
+          <label class="field-label" for="reflectionGood">よかったこと・できたこと</label>
+          <textarea id="reflectionGood" class="textarea-input" rows="2" placeholder="予定通りに進んだことや気づきを記録..."></textarea>
+          <label class="field-label" for="reflectionImprove">ズレた理由・明日へのメモ</label>
+          <textarea id="reflectionImprove" class="textarea-input" rows="2" placeholder="予定と実績がズレた原因や改善アイデア..."></textarea>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Mobile Bottom Navigation Bar -->
+    <nav class="mobile-bottom-nav" aria-label="モバイルナビゲーション">
+      <button type="button" class="bnav-btn active" data-bnav="plan">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>予定</span>
+      </button>
+      <button type="button" class="bnav-btn" data-bnav="log">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        <span>記録</span>
+      </button>
+      <button type="button" class="bnav-fab" id="btnMobileFab" aria-label="新規追加">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <button type="button" class="bnav-btn" data-bnav="compare">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="18" rx="1.5"/></svg>
+        <span>比較</span>
+      </button>
+      <button type="button" class="bnav-btn" data-bnav="insights">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span>振り返り</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal: Add / Edit Entry (Plan or Log) -->
+  <div class="modal-backdrop hidden" id="entryModal" role="dialog" aria-modal="true" aria-labelledby="entryModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-kind-pill" id="entryKindPill">予定</span>
+          <h2 id="entryModalTitle">予定を追加</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="entryModal" aria-label="閉じる">✕</button>
+      </div>
+      <form id="entryForm" class="modal-body">
+        <input type="hidden" id="entryId" />
+        <input type="hidden" id="entryKind" value="plan" />
+
+        <!-- Switch kind when creating new -->
+        <div class="kind-switcher" id="kindSwitcher">
+          <button type="button" class="kind-opt active" data-kind="plan">行動予定（PLAN）</button>
+          <button type="button" class="kind-opt" data-kind="log">実際の記録（LOG）</button>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="entryTitle">内容・タイトル <span class="req">*</span></label>
+          <input type="text" id="entryTitle" class="text-input" placeholder="例：企画書作成、ランニング、ランチ" required maxlength="80" autocomplete="off" />
+        </div>
+
+        <div class="time-row">
+          <div class="form-group">
+            <label class="field-label" for="entryStart">開始時刻</label>
+            <input type="time" id="entryStart" class="text-input" required step="300" />
+          </div>
+          <span class="time-tilde">〜</span>
+          <div class="form-group">
+            <label class="field-label" for="entryEnd">終了時刻</label>
+            <input type="time" id="entryEnd" class="text-input" required step="300" />
+          </div>
+        </div>
+
+        <div class="quick-duration-row">
+          <span class="quick-label">所要時間:</span>
+          <button type="button" class="chip-btn" data-dur="15">15分</button>
+          <button type="button" class="chip-btn" data-dur="30">30分</button>
+          <button type="button" class="chip-btn" data-dur="60">1時間</button>
+          <button type="button" class="chip-btn" data-dur="90">1.5時間</button>
+          <button type="button" class="chip-btn" data-dur="120">2時間</button>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label">カテゴリ</label>
+          <div class="category-picker" id="categoryPicker"></div>
+        </div>
+
+        <!-- Log-only extra field: Focus / Satisfaction -->
+        <div class="form-group hidden" id="logMoodGroup">
+          <label class="field-label">手応え・集中度（任意）</label>
+          <div class="mood-picker" id="moodPicker">
+            <button type="button" class="mood-btn" data-mood="great">◎ 最高</button>
+            <button type="button" class="mood-btn" data-mood="good">○ 順調</button>
+            <button type="button" class="mood-btn" data-mood="normal">△ 普通</button>
+            <button type="button" class="mood-btn" data-mood="tough">× 大変</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="field-label" for="entryMemo">メモ（任意）</label>
+          <textarea id="entryMemo" class="textarea-input" rows="2" placeholder="詳細や結果、気づきなど..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <div class="modal-footer-left">
+            <button type="button" class="btn-danger-ghost hidden" id="btnDeleteEntry">削除</button>
+            <button type="button" class="btn-teal-ghost hidden" id="btnCopySingleToLog">実績へコピー</button>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-secondary" data-close-modal="entryModal">キャンセル</button>
+            <button type="submit" class="btn-primary" id="btnSaveEntry">保存する</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Start Live Timer -->
+  <div class="modal-backdrop hidden" id="timerModal" role="dialog" aria-modal="true" aria-labelledby="timerModalTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-header">
+        <h2 id="timerModalTitle">今の行動をリアルタイム計測</h2>
+        <button type="button" class="icon-btn" data-close-modal="timerModal" aria-label="閉じる">✕</button>
+      </div>
+      <form id="timerForm" class="modal-body">
+        <p class="helper-text">終了ボタンを押すと、実際の開始〜終了時刻で「実際の記録」へ自動保存されます。</p>
+        <div class="form-group">
+          <label class="field-label" for="timerTitleInput">今からはじめる行動</label>
+          <input type="text" id="timerTitleInput" class="text-input" placeholder="例：資料作成、読書、ウォーキング" required maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label class="field-label">カテゴリ</label>
+          <div class="category-picker" id="timerCategoryPicker"></div>
+        </div>
+        <div class="modal-footer">
+          <div class="modal-footer-left"></div>
+          <div class="modal-footer-right">
+            <button type="button" class="btn-secondary" data-close-modal="timerModal">キャンセル</button>
+            <button type="submit" class="btn-primary">計測スタート</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Calendar Picker -->
+  <div class="modal-backdrop hidden" id="calendarModal" role="dialog" aria-modal="true" aria-labelledby="calendarModalTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-header">
+        <h2 id="calendarModalTitle">日付を選択</h2>
+        <button type="button" class="icon-btn" data-close-modal="calendarModal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="cal-nav">
+          <button type="button" class="icon-btn" id="calPrevMonth" aria-label="前月">‹</button>
+          <strong id="calMonthLabel">2026年12月</strong>
+          <button type="button" class="icon-btn" id="calNextMonth" aria-label="翌月">›</button>
+        </div>
+        <div class="cal-weekdays">
+          <span>日</span><span>月</span><span>火</span><span>水</span><span>木</span><span>金</span><span>土</span>
+        </div>
+        <div class="cal-grid" id="calGrid"></div>
+        <div class="cal-legend">
+          <span><i class="dot-sm dot-plan"></i> 予定あり</span>
+          <span><i class="dot-sm dot-log"></i> 記録あり</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Templates -->
+  <div class="modal-backdrop hidden" id="templatesModal" role="dialog" aria-modal="true" aria-labelledby="templatesModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="templatesModalTitle">予定テンプレート</h2>
+        <button type="button" class="icon-btn" data-close-modal="templatesModal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="template-save-box">
+          <p class="helper-text">現在表示中の日の「行動予定」をテンプレートとして保存できます。</p>
+          <div class="inline-form">
+            <input type="text" id="templateNameInput" class="text-input" placeholder="例：平日ワークデイ、休日の過ごし方" maxlength="40" />
+            <button type="button" class="btn-primary" id="btnSaveTemplate">保存</button>
+          </div>
+        </div>
+        <h3 class="section-subhead">保存済みテンプレート</h3>
+        <div id="templateList" class="template-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings & Data Export/Import -->
+  <div class="modal-backdrop hidden" id="dataModal" role="dialog" aria-modal="true" aria-labelledby="dataModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="dataModalTitle">設定・データ管理</h2>
+        <button type="button" class="icon-btn" data-close-modal="dataModal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-section">
+          <h3 class="section-subhead">表示設定</h3>
+          <div class="setting-row">
+            <div>
+              <strong>ダークモード</strong>
+              <p class="helper-text">目に優しい暗い配色に切り替えます</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggleDarkMode" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>サンプルデータを読み込む</strong>
+              <p class="helper-text">今日の予定と実績のサンプルを入れて使い心地を試せます</p>
+            </div>
+            <button type="button" class="btn-secondary" id="btnLoadSample">サンプル挿入</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="section-subhead">PC ⇄ スマホの自動同期（GitHub）</h3>
+          <p class="helper-text">GitHubの非公開領域（Secret Gist）を使って、別のPCやスマホと予定・記録を自動で同期できます。</p>
+          <button type="button" class="btn-primary full-width" id="btnOpenSyncFromSettings">GitHubクラウド同期を設定・管理する</button>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="section-subhead">バックアップ・ファイル出力</h3>
+          <p class="helper-text">データはお使いのブラウザ内（ローカル）にも自動保存されます。JSONやCSVで手元に保存できます。</p>
+          <div class="data-actions-grid">
+            <button type="button" class="btn-outline" id="btnExportJson">JSONでバックアップ保存</button>
+            <button type="button" class="btn-outline" id="btnImportJsonTrigger">JSONファイルから復元</button>
+            <input type="file" id="importJsonFile" accept="application/json,.json" class="hidden" />
+            <button type="button" class="btn-outline" id="btnExportCsv">CSV形式で出力（Excel対応）</button>
+            <button type="button" class="btn-outline" id="btnPrintDay">今日の予定・記録を印刷</button>
+          </div>
+        </div>
+
+        <div class="settings-section danger-zone">
+          <h3 class="section-subhead">データ削除</h3>
+          <div class="inline-actions">
+            <button type="button" class="btn-danger-ghost" id="btnClearToday">この日のデータを消去</button>
+            <button type="button" class="btn-danger-ghost" id="btnClearAll">全データを初期化</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: GitHub Secret Gist Sync -->
+  <div class="modal-backdrop hidden" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-kind-pill is-log">クラウド同期</span>
+          <h2 id="syncModalTitle">GitHub自動同期（非公開）</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="syncModal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="sync-status-card" id="syncStatusCard">
+          <div class="sync-status-row">
+            <span class="sync-badge" id="syncModalBadge">未接続</span>
+            <span class="sync-last-time" id="syncLastTime">まだ同期されていません</span>
+          </div>
+          <p class="sync-message" id="syncModalMessage">GitHubトークンを設定すると、別のPCやスマホと自動で予定・記録が同期されます。</p>
+          <div class="sync-connected-actions hidden" id="syncConnectedActions">
+            <button type="button" class="btn-primary is-log" id="btnSyncNow">今すぐ同期する</button>
+            <button type="button" class="btn-danger-ghost" id="btnDisconnectSync">接続を解除</button>
+          </div>
+        </div>
+
+        <form id="syncForm" class="sync-form">
+          <div class="form-group">
+            <label class="field-label" for="githubTokenInput">GitHub Personal Access Token（gist権限のみ）</label>
+            <div class="token-input-row">
+              <input type="password" id="githubTokenInput" class="text-input" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn-secondary btn-toggle-vis" id="btnToggleTokenVis">表示</button>
+            </div>
+          </div>
+          <button type="submit" class="btn-primary full-width" id="btnConnectSync">このトークンで接続して同期</button>
+        </form>
+
+        <div class="sync-guide-box">
+          <h3 class="section-subhead">はじめての設定（約1分・無料）</h3>
+          <ol class="sync-steps">
+            <li>
+              下のボタンからGitHubのトークン作成画面を開きます（必要な設定は自動で入ります）。
+              <div class="sync-guide-link-wrap">
+                <a href="https://github.com/settings/tokens/new?scopes=gist&description=DayLog-Sync" target="_blank" rel="noopener noreferrer" class="btn-outline btn-link-sm">
+                  GitHubでトークンを作成する ↗
+                </a>
+              </div>
+            </li>
+            <li>有効期限（Expiration）を <strong>「No expiration」</strong>（または90 days等）に選び、画面下の <strong>「Generate token」</strong> を押します。</li>
+            <li>表示された <code>ghp_...</code> で始まる文字列をコピーし、上の入力欄に貼り付けて <strong>「接続して同期」</strong> を押します。</li>
+            <li><strong>2台目のPCやスマホ</strong>でも同じ文字列を1回貼り付けるだけで、保存先を自動で見つけて同期されます！</li>
+          </ol>
+          <p class="helper-text" style="margin-bottom:0;">※データはご自身のGitHubアカウントの「非公開Gist（Secret Gist）」に保存され、外部には公開されません。トークンはブラウザ内にのみ保存されます。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
