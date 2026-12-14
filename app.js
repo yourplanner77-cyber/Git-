@@ -54,6 +54,7 @@
   let selectedCategory = 'work';
   let selectedMood = '';
   let timerCategory = 'work';
+  let gcalModalKind = 'plan';
 
   function defaultStore() {
     return {
@@ -284,6 +285,7 @@
     statDiffTotal: document.getElementById('statDiffTotal'),
     selectTimeRange: document.getElementById('selectTimeRange'),
     btnCopyAllToLog: document.getElementById('btnCopyAllToLog'),
+    btnOpenGcalModal: document.getElementById('btnOpenGcalModal'),
 
     btnAddPlan: document.getElementById('btnAddPlan'),
     btnAddLog: document.getElementById('btnAddLog'),
@@ -324,6 +326,7 @@
     entryMemo: document.getElementById('entryMemo'),
     btnDeleteEntry: document.getElementById('btnDeleteEntry'),
     btnCopySingleToLog: document.getElementById('btnCopySingleToLog'),
+    btnAddSingleToGcal: document.getElementById('btnAddSingleToGcal'),
     btnSaveEntry: document.getElementById('btnSaveEntry'),
 
     // Timer modal
@@ -371,6 +374,14 @@
     githubTokenInput: document.getElementById('githubTokenInput'),
     btnToggleTokenVis: document.getElementById('btnToggleTokenVis'),
     btnConnectSync: document.getElementById('btnConnectSync'),
+
+    // Google Calendar modal
+    gcalModal: document.getElementById('gcalModal'),
+    gcalKindToggle: document.getElementById('gcalKindToggle'),
+    gcalEventList: document.getElementById('gcalEventList'),
+    btnExportDayPlanIcs: document.getElementById('btnExportDayPlanIcs'),
+    btnExportDayLogIcs: document.getElementById('btnExportDayLogIcs'),
+    btnExportAllPlanIcs: document.getElementById('btnExportAllPlanIcs'),
 
     toastContainer: document.getElementById('toastContainer')
   };
@@ -622,7 +633,119 @@
         `;
       }
 
+      // Bottom edge resize handle (mouse drag to adjust duration)
+      const resizeHandle = document.createElement('div');
+      resizeHandle.className = 'event-resize-handle';
+      resizeHandle.title = '上下にドラッグして長さを変更（Shiftキーで5分刻み）';
+      block.appendChild(resizeHandle);
+
+      // Mouse drag to move time or resize duration
+      block.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.pointerType === 'touch') return;
+        if (e.target.closest('button')) return;
+
+        const isResize = Boolean(e.target.closest('.event-resize-handle'));
+        const originY = e.clientY;
+        const originStartMin = item.startMin;
+        const originEndMin = item.endMin;
+        const durationMin = Math.max(5, originEndMin - originStartMin);
+
+        let moved = false;
+        let curStartMin = originStartMin;
+        let curEndMin = originEndMin;
+        let dragPill = null;
+
+        const timeLabelEl = block.querySelector('.event-time');
+
+        const updatePillPos = (clientX, clientY) => {
+          if (!dragPill) return;
+          const x = Math.min(window.innerWidth - 190, Math.max(8, clientX + 14));
+          const y = Math.min(window.innerHeight - 40, Math.max(8, clientY - 18));
+          dragPill.style.left = `${x}px`;
+          dragPill.style.top = `${y}px`;
+        };
+
+        const onPointerMove = (moveEvent) => {
+          const dy = moveEvent.clientY - originY;
+          if (!moved && Math.abs(dy) <= 4) return;
+
+          if (!moved) {
+            moved = true;
+            block.classList.add(isResize ? 'is-resizing' : 'is-dragging');
+            document.body.classList.add(isResize ? 'is-timeline-resizing' : 'is-timeline-dragging');
+            dragPill = document.createElement('div');
+            dragPill.className = 'drag-time-pill';
+            document.body.appendChild(dragPill);
+          }
+
+          const step = moveEvent.shiftKey ? 5 : 15;
+          const rawDeltaMin = (dy / hourPx) * 60;
+          const snappedDelta = Math.round(rawDeltaMin / step) * step;
+
+          if (isResize) {
+            curStartMin = originStartMin;
+            curEndMin = Math.max(originStartMin + step, Math.min(1440, originEndMin + snappedDelta));
+            const newHeightPx = Math.max(24, ((curEndMin - curStartMin) / 60) * hourPx - 2);
+            block.style.height = `${newHeightPx}px`;
+          } else {
+            curStartMin = Math.max(0, Math.min(1440 - durationMin, originStartMin + snappedDelta));
+            curEndMin = curStartMin + durationMin;
+            const newTopPx = ((curStartMin - startHour * 60) / 60) * hourPx + 1;
+            block.style.top = `${newTopPx}px`;
+          }
+
+          const previewTime = `${minutesToTimeStr(curStartMin)}–${minutesToTimeStr(curEndMin)}`;
+          if (timeLabelEl) timeLabelEl.textContent = previewTime;
+          if (dragPill) {
+            dragPill.textContent = `${minutesToTimeStr(curStartMin)} 〜 ${minutesToTimeStr(curEndMin)}（${formatDuration(curEndMin - curStartMin)}）`;
+            updatePillPos(moveEvent.clientX, moveEvent.clientY);
+          }
+        };
+
+        const cleanup = (commit) => {
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', onPointerUp);
+          window.removeEventListener('pointercancel', onPointerCancel);
+          block.classList.remove('is-dragging', 'is-resizing');
+          document.body.classList.remove('is-timeline-dragging', 'is-timeline-resizing');
+          if (dragPill) {
+            dragPill.remove();
+            dragPill = null;
+          }
+
+          if (!moved) return;
+          block._suppressClick = true;
+          setTimeout(() => { block._suppressClick = false; }, 0);
+
+          if (commit && (curStartMin !== originStartMin || curEndMin !== originEndMin)) {
+            const day = touchDay(currentDateKey);
+            const list = kind === 'log' ? day.logs : day.plans;
+            const realItem = list.find((entry) => entry.id === item.id);
+            if (realItem) {
+              realItem.startMin = curStartMin;
+              realItem.endMin = curEndMin;
+              saveStore();
+              renderAll();
+              showToast(`「${realItem.title}」を ${minutesToTimeStr(curStartMin)}〜${minutesToTimeStr(curEndMin)} に変更しました`);
+              return;
+            }
+          }
+          renderTimeline();
+        };
+
+        const onPointerUp = () => cleanup(true);
+        const onPointerCancel = () => cleanup(false);
+
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerCancel);
+      });
+
       block.addEventListener('click', (e) => {
+        if (block._suppressClick) {
+          block._suppressClick = false;
+          return;
+        }
         const copyTrigger = e.target.closest('[data-copy-plan]');
         if (copyTrigger) {
           e.stopPropagation();
@@ -785,6 +908,7 @@
     });
 
     el.btnCopySingleToLog.classList.toggle('hidden', !(isEditing && !isLog));
+    el.btnAddSingleToGcal.classList.toggle('hidden', !isEditing);
   }
 
   function openEntryModal(kind, options = {}) {
@@ -1715,6 +1839,204 @@
   }
 
   /* ---------------------------------------------------------
+     Google Calendar One-Way Upload (Template URL & .ics)
+     --------------------------------------------------------- */
+  function formatLocalIcsDateTime(dateKey, min) {
+    let targetKey = dateKey;
+    let clamped = Math.max(0, Math.min(1440, Math.round(min)));
+    if (clamped === 1440) {
+      targetKey = addDays(dateKey, 1);
+      clamped = 0;
+    }
+    const [y, m, d] = targetKey.split('-');
+    const hh = pad2(Math.floor(clamped / 60));
+    const mm = pad2(clamped % 60);
+    return `${y}${m}${d}T${hh}${mm}00`;
+  }
+
+  function buildGoogleCalendarUrl(dateKey, item, kind) {
+    const startStr = formatLocalIcsDateTime(dateKey, item.startMin);
+    const endStr = formatLocalIcsDateTime(dateKey, item.endMin);
+    const catName = getCategory(item.category).name;
+    const title = kind === 'log' ? `[実績] ${item.title}` : item.title;
+
+    const details = [`カテゴリ: ${catName}`];
+    if (kind === 'log' && item.mood && MOODS[item.mood]) {
+      details.push(`手応え: ${MOODS[item.mood]}`);
+    }
+    if (item.memo && item.memo.trim()) {
+      details.push(item.memo.trim());
+    }
+    details.push('（DayLogより登録）');
+
+    const params = new URLSearchParams({
+      action: 'TEMPLATE',
+      text: title,
+      dates: `${startStr}/${endStr}`,
+      details: details.join('\n'),
+      ctz: 'Asia/Tokyo'
+    });
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
+  }
+
+  function escapeIcsText(str) {
+    return String(str ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r\n|\r|\n/g, '\\n');
+  }
+
+  function formatUtcStamp(date) {
+    return `${date.getUTCFullYear()}${pad2(date.getUTCMonth() + 1)}${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}${pad2(date.getUTCMinutes())}${pad2(date.getUTCSeconds())}Z`;
+  }
+
+  function buildIcsContent(records) {
+    const dtStamp = formatUtcStamp(new Date());
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//DayLog//Daily Schedule//JA',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'X-WR-CALNAME:DayLog',
+      'X-WR-TIMEZONE:Asia/Tokyo',
+      'BEGIN:VTIMEZONE',
+      'TZID:Asia/Tokyo',
+      'BEGIN:STANDARD',
+      'DTSTART:19700101T000000',
+      'TZOFFSETFROM:+0900',
+      'TZOFFSETTO:+0900',
+      'TZNAME:JST',
+      'END:STANDARD',
+      'END:VTIMEZONE'
+    ];
+
+    for (const rec of records) {
+      const { dateKey, item, kind } = rec;
+      const catName = getCategory(item.category).name;
+      const summary = kind === 'log' ? `[実績] ${item.title}` : item.title;
+      const descParts = [`カテゴリ: ${catName}`];
+      if (kind === 'log' && item.mood && MOODS[item.mood]) {
+        descParts.push(`手応え: ${MOODS[item.mood]}`);
+      }
+      if (item.memo && item.memo.trim()) {
+        descParts.push(item.memo.trim());
+      }
+      descParts.push('（DayLogより出力）');
+
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:${escapeIcsText(item.id || generateId('ev'))}@daylog.local`,
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART;TZID=Asia/Tokyo:${formatLocalIcsDateTime(dateKey, item.startMin)}`,
+        `DTEND;TZID=Asia/Tokyo:${formatLocalIcsDateTime(dateKey, item.endMin)}`,
+        `SUMMARY:${escapeIcsText(summary)}`,
+        `DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`,
+        `CATEGORIES:${escapeIcsText(catName)}`,
+        'END:VEVENT'
+      );
+    }
+
+    lines.push('END:VCALENDAR', '');
+    return lines.join('\r\n');
+  }
+
+  function exportIcs(scope) {
+    const records = [];
+    let filename = `daylog-${currentDateKey}.ics`;
+
+    if (scope === 'day-plan' || scope === 'day-log') {
+      const day = peekDayData(currentDateKey);
+      const kind = scope === 'day-log' ? 'log' : 'plan';
+      const list = day ? (kind === 'log' ? day.logs : day.plans) : [];
+      const sorted = [...list].sort((a, b) => a.startMin - b.startMin);
+      for (const item of sorted) {
+        records.push({ dateKey: currentDateKey, item, kind });
+      }
+      filename = `daylog-${kind}-${currentDateKey}.ics`;
+    } else if (scope === 'all-plan') {
+      const dateKeys = Object.keys(store.days).sort();
+      for (const dk of dateKeys) {
+        const day = store.days[dk];
+        const sorted = [...(day.plans || [])].sort((a, b) => a.startMin - b.startMin);
+        for (const item of sorted) {
+          records.push({ dateKey: dk, item, kind: 'plan' });
+        }
+      }
+      filename = `daylog-all-plans-${getTodayKey()}.ics`;
+    }
+
+    if (records.length === 0) {
+      showToast('出力できる予定・記録がありません');
+      return;
+    }
+
+    const icsText = buildIcsContent(records);
+    downloadFile(filename, icsText, 'text/calendar;charset=utf-8');
+    showToast(`${records.length}件を .ics ファイルで保存しました`);
+  }
+
+  function renderGcalModal() {
+    el.gcalKindToggle.querySelectorAll('.gcal-toggle-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.gcalKind === gcalModalKind);
+    });
+
+    const day = peekDayData(currentDateKey);
+    const list = day ? (gcalModalKind === 'log' ? day.logs : day.plans) : [];
+    const sorted = [...list].sort((a, b) => a.startMin - b.startMin);
+
+    if (sorted.length === 0) {
+      el.gcalEventList.innerHTML = `<div class="empty-state">${currentDateKey} の${gcalModalKind === 'log' ? '実績記録' : '行動予定'}はまだありません</div>`;
+      return;
+    }
+
+    el.gcalEventList.innerHTML = sorted.map((item) => {
+      const url = buildGoogleCalendarUrl(currentDateKey, item, gcalModalKind);
+      return `
+        <div class="gcal-event-item">
+          <div class="gcal-event-info">
+            <div class="gcal-event-title">${escapeHtml(item.title)}</div>
+            <div class="gcal-event-time">${minutesToTimeStr(item.startMin)}〜${minutesToTimeStr(item.endMin)}（${formatDuration(item.endMin - item.startMin)}）</div>
+          </div>
+          <a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="btn-gcal-open">Googleカレンダーへ ↗</a>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function openGcalModal() {
+    gcalModalKind = 'plan';
+    renderGcalModal();
+    openModal('gcalModal');
+  }
+
+  function openCurrentFormInGcal() {
+    const title = el.entryTitle.value.trim();
+    if (!title) {
+      showToast('内容・タイトルを入力してください');
+      return;
+    }
+    const kind = el.entryKind.value === 'log' ? 'log' : 'plan';
+    const startMin = inputTimeToMinutes(el.entryStart.value);
+    let endMin = inputTimeToMinutes(el.entryEnd.value);
+    if (el.entryEnd.value === '00:00' && startMin > 0) endMin = 1440;
+    if (endMin <= startMin) {
+      showToast('終了時刻は開始時刻より後に設定してください');
+      return;
+    }
+    const url = buildGoogleCalendarUrl(currentDateKey, {
+      title,
+      startMin,
+      endMin,
+      category: selectedCategory,
+      memo: el.entryMemo.value.trim(),
+      mood: kind === 'log' ? selectedMood : ''
+    }, kind);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  /* ---------------------------------------------------------
      Modal Open/Close Helpers
      --------------------------------------------------------- */
   function openModal(id) {
@@ -1782,8 +2104,18 @@
       renderTimeline();
     });
 
-    // Copy all plans to log
+    // Copy all plans to log & Google Calendar upload
     el.btnCopyAllToLog.addEventListener('click', copyAllPlansToLog);
+    el.btnOpenGcalModal.addEventListener('click', openGcalModal);
+    el.gcalKindToggle.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-gcal-kind]');
+      if (!btn) return;
+      gcalModalKind = btn.dataset.gcalKind;
+      renderGcalModal();
+    });
+    el.btnExportDayPlanIcs.addEventListener('click', () => exportIcs('day-plan'));
+    el.btnExportDayLogIcs.addEventListener('click', () => exportIcs('day-log'));
+    el.btnExportAllPlanIcs.addEventListener('click', () => exportIcs('all-plan'));
 
     // Add buttons
     el.btnAddPlan.addEventListener('click', () => openEntryModal('plan'));
@@ -1844,6 +2176,7 @@
       closeModal('entryModal');
       copySinglePlanToLog(planId);
     });
+    el.btnAddSingleToGcal.addEventListener('click', openCurrentFormInGcal);
 
     // Checklist quick copy
     el.planChecklist.addEventListener('click', (e) => {

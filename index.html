@@ -103,6 +103,9 @@
         <button type="button" class="btn-subtle" id="btnCopyAllToLog" title="この日の予定をすべて実績側へコピー">
           予定 → 実績へ一括コピー
         </button>
+        <button type="button" class="btn-subtle btn-gcal" id="btnOpenGcalModal" title="予定をGoogleカレンダーへアップロード">
+          Googleカレンダーへ送る
+        </button>
       </div>
     </section>
 
@@ -306,6 +309,7 @@
           <div class="modal-footer-left">
             <button type="button" class="btn-danger-ghost hidden" id="btnDeleteEntry">削除</button>
             <button type="button" class="btn-teal-ghost hidden" id="btnCopySingleToLog">実績へコピー</button>
+            <button type="button" class="btn-gcal-ghost hidden" id="btnAddSingleToGcal" title="この項目をGoogleカレンダーに登録">Googleカレンダーへ ↗</button>
           </div>
           <div class="modal-footer-right">
             <button type="button" class="btn-secondary" data-close-modal="entryModal">キャンセル</button>
@@ -498,6 +502,49 @@
             <li><strong>2台目のPCやスマホ</strong>でも同じ文字列を1回貼り付けるだけで、保存先を自動で見つけて同期されます！</li>
           </ol>
           <p class="helper-text" style="margin-bottom:0;">※データはご自身のGitHubアカウントの「非公開Gist（Secret Gist）」に保存され、外部には公開されません。トークンはブラウザ内にのみ保存されます。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Google Calendar Upload (One-Way) -->
+  <div class="modal-backdrop hidden" id="gcalModal" role="dialog" aria-modal="true" aria-labelledby="gcalModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-kind-pill is-gcal">Googleカレンダー</span>
+          <h2 id="gcalModalTitle">Googleカレンダーへアップロード</h2>
+        </div>
+        <button type="button" class="icon-btn" data-close-modal="gcalModal" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="gcal-section">
+          <div class="gcal-section-head">
+            <h3 class="section-subhead" style="margin:0;">方法1：1件ずつワンクリック登録（いちばん簡単）</h3>
+            <div class="gcal-kind-toggle" id="gcalKindToggle">
+              <button type="button" class="gcal-toggle-btn active" data-gcal-kind="plan">予定</button>
+              <button type="button" class="gcal-toggle-btn" data-gcal-kind="log">実績</button>
+            </div>
+          </div>
+          <p class="helper-text">ボタンを押すとGoogleカレンダーの登録画面が開くので、そのまま「保存」を押すだけです（PC・スマホ両対応）。</p>
+          <div id="gcalEventList" class="gcal-event-list"></div>
+        </div>
+
+        <div class="gcal-section">
+          <h3 class="section-subhead">方法2：まとめて一括アップロード（.icsファイル）</h3>
+          <p class="helper-text">予定が多い日は、まとめて1つのファイルに保存してGoogleカレンダーに取り込めます。</p>
+          <div class="data-actions-grid">
+            <button type="button" class="btn-primary" id="btnExportDayPlanIcs">この日の「予定」を保存 (.ics)</button>
+            <button type="button" class="btn-outline" id="btnExportDayLogIcs">この日の「実績」を保存 (.ics)</button>
+            <button type="button" class="btn-outline" id="btnExportAllPlanIcs">全日程の「予定」を保存 (.ics)</button>
+            <a href="https://calendar.google.com/calendar/u/0/r/settings/export" target="_blank" rel="noopener noreferrer" class="btn-outline btn-link-center">
+              インポート画面を開く ↗
+            </a>
+          </div>
+          <ol class="sync-steps" style="margin-top:10px; margin-bottom:0;">
+            <li>上のボタンで <code>.ics</code> ファイルをPCに保存します。</li>
+            <li><strong>「インポート画面を開く ↗」</strong> を押し、保存したファイルを選んで <strong>「インポート」</strong> を押すと一括で追加されます。</li>
+          </ol>
         </div>
       </div>
     </div>
