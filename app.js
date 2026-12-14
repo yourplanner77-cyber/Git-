@@ -9,6 +9,7 @@
   const STORAGE_KEY = 'daylog_data_v1';
   const TIMER_KEY = 'daylog_active_timer_v1';
   const SYNC_CONFIG_KEY = 'daylog_github_sync_v1';
+  const GCAL_GAS_KEY = 'daylog_gcal_gas_v1';
   const GIST_FILENAME = 'daylog-sync-data.json';
   const GIST_DESCRIPTION = 'DayLog Sync Data (Do not rename)';
   const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
@@ -49,6 +50,9 @@
   let isSyncing = false;
   let pendingSyncAfterCurrent = false;
   let syncDebounceTimer = null;
+
+  // Google Calendar GAS Auto-Sync state
+  let gcalConfig = loadGcalConfig();
 
   // Modal temporary selection state
   let selectedCategory = 'work';
@@ -123,6 +127,30 @@
       localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
     } catch (e) {
       console.error('Failed to save sync config:', e);
+    }
+  }
+
+  function loadGcalConfig() {
+    try {
+      const raw = localStorage.getItem(GCAL_GAS_KEY);
+      if (!raw) return { url: '', secret: '', autoSync: true, calendarName: '' };
+      const parsed = JSON.parse(raw);
+      return {
+        url: typeof parsed.url === 'string' ? parsed.url : '',
+        secret: typeof parsed.secret === 'string' ? parsed.secret : '',
+        autoSync: parsed.autoSync !== false,
+        calendarName: typeof parsed.calendarName === 'string' ? parsed.calendarName : ''
+      };
+    } catch {
+      return { url: '', secret: '', autoSync: true, calendarName: '' };
+    }
+  }
+
+  function saveGcalConfig() {
+    try {
+      localStorage.setItem(GCAL_GAS_KEY, JSON.stringify(gcalConfig));
+    } catch (e) {
+      console.error('Failed to save gcal config:', e);
     }
   }
 
@@ -286,6 +314,8 @@
     selectTimeRange: document.getElementById('selectTimeRange'),
     btnCopyAllToLog: document.getElementById('btnCopyAllToLog'),
     btnOpenGcalModal: document.getElementById('btnOpenGcalModal'),
+    gcalStatusDot: document.getElementById('gcalStatusDot'),
+    gcalBtnLabel: document.getElementById('gcalBtnLabel'),
 
     btnAddPlan: document.getElementById('btnAddPlan'),
     btnAddLog: document.getElementById('btnAddLog'),
@@ -377,6 +407,20 @@
 
     // Google Calendar modal
     gcalModal: document.getElementById('gcalModal'),
+    gcalStatusCard: document.getElementById('gcalStatusCard'),
+    gcalModalBadge: document.getElementById('gcalModalBadge'),
+    gcalCalendarName: document.getElementById('gcalCalendarName'),
+    gcalModalMessage: document.getElementById('gcalModalMessage'),
+    gcalConnectedActions: document.getElementById('gcalConnectedActions'),
+    btnGcalSyncToday: document.getElementById('btnGcalSyncToday'),
+    btnDisconnectGcal: document.getElementById('btnDisconnectGcal'),
+    gcalGasForm: document.getElementById('gcalGasForm'),
+    gcalGasUrlInput: document.getElementById('gcalGasUrlInput'),
+    gcalSecretInput: document.getElementById('gcalSecretInput'),
+    btnRegenGcalSecret: document.getElementById('btnRegenGcalSecret'),
+    toggleGcalAutoSync: document.getElementById('toggleGcalAutoSync'),
+    btnSaveGcalGas: document.getElementById('btnSaveGcalGas'),
+    btnCopyGasCode: document.getElementById('btnCopyGasCode'),
     gcalKindToggle: document.getElementById('gcalKindToggle'),
     gcalEventList: document.getElementById('gcalEventList'),
     btnExportDayPlanIcs: document.getElementById('btnExportDayPlanIcs'),
@@ -727,6 +771,9 @@
               saveStore();
               renderAll();
               showToast(`「${realItem.title}」を ${minutesToTimeStr(curStartMin)}〜${minutesToTimeStr(curEndMin)} に変更しました`);
+              if (kind === 'plan') {
+                syncPlanUpsertToGcal(currentDateKey, realItem);
+              }
               return;
             }
           }
@@ -981,6 +1028,7 @@
     const day = touchDay(currentDateKey);
     const list = kind === 'log' ? day.logs : day.plans;
 
+    let savedItem = null;
     if (id) {
       const idx = list.findIndex((item) => item.id === id);
       if (idx !== -1) {
@@ -993,10 +1041,11 @@
           memo: el.entryMemo.value.trim(),
           mood: kind === 'log' ? selectedMood : undefined
         };
+        savedItem = list[idx];
       }
       showToast(kind === 'log' ? '実績を更新しました' : '予定を更新しました');
     } else {
-      list.push({
+      savedItem = {
         id: generateId(kind),
         title,
         startMin,
@@ -1004,13 +1053,18 @@
         category: selectedCategory,
         memo: el.entryMemo.value.trim(),
         mood: kind === 'log' ? selectedMood : undefined
-      });
+      };
+      list.push(savedItem);
       showToast(kind === 'log' ? '実績を記録しました' : '予定を追加しました');
     }
 
     saveStore();
     closeModal('entryModal');
     renderAll();
+
+    if (kind === 'plan' && savedItem) {
+      syncPlanUpsertToGcal(currentDateKey, savedItem);
+    }
   }
 
   function handleDeleteEntry() {
@@ -1019,15 +1073,21 @@
     if (!id) return;
 
     const day = touchDay(currentDateKey);
+    let deletedPlan = null;
     if (kind === 'log') {
       day.logs = day.logs.filter((item) => item.id !== id);
     } else {
+      deletedPlan = day.plans.find((item) => item.id === id) || null;
       day.plans = day.plans.filter((item) => item.id !== id);
     }
     saveStore();
     closeModal('entryModal');
     renderAll();
     showToast('削除しました');
+
+    if (kind === 'plan' && deletedPlan) {
+      syncPlanDeleteToGcal(currentDateKey, deletedPlan);
+    }
   }
 
   /* ---------------------------------------------------------
@@ -1288,20 +1348,26 @@
       if (!confirm('現在の予定に追加しますか？（既存の予定は残ります）')) return;
     }
     touchDay(currentDateKey);
+    const addedPlans = [];
     for (const item of tpl.items) {
-      day.plans.push({
+      const newPlan = {
         id: generateId('plan'),
         title: item.title,
         startMin: item.startMin,
         endMin: item.endMin,
         category: item.category,
         memo: item.memo || ''
-      });
+      };
+      day.plans.push(newPlan);
+      addedPlans.push(newPlan);
     }
     saveStore();
     closeModal('templatesModal');
     renderAll();
     showToast(`「${tpl.name}」を適用しました`);
+    if (isGcalAutoEnabled() && addedPlans.length > 0) {
+      syncPlansBatchToGcal(currentDateKey, addedPlans, { silent: true });
+    }
   }
 
   /* ---------------------------------------------------------
@@ -2007,8 +2073,390 @@
 
   function openGcalModal() {
     gcalModalKind = 'plan';
+    if (!gcalConfig.secret) {
+      el.gcalSecretInput.value = generateRandomSecret();
+    } else {
+      el.gcalSecretInput.value = gcalConfig.secret;
+    }
+    el.gcalGasUrlInput.value = gcalConfig.url || '';
+    el.toggleGcalAutoSync.checked = gcalConfig.autoSync !== false;
+    updateGcalUI();
     renderGcalModal();
     openModal('gcalModal');
+  }
+
+  /* ---------------------------------------------------------
+     Google Calendar Auto-Sync via Google Apps Script (GAS)
+     --------------------------------------------------------- */
+  function isGcalConnected() {
+    return Boolean((gcalConfig.url || '').trim() && (gcalConfig.secret || '').trim());
+  }
+
+  function isGcalAutoEnabled() {
+    return isGcalConnected() && gcalConfig.autoSync !== false;
+  }
+
+  function generateRandomSecret() {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    let s = 'daylog_';
+    for (let i = 0; i < 10; i++) {
+      s += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return s;
+  }
+
+  function formatLocalIsoWithOffset(dateKey, min) {
+    let targetKey = dateKey;
+    let clamped = Math.max(0, Math.min(1440, Math.round(min)));
+    if (clamped === 1440) {
+      targetKey = addDays(dateKey, 1);
+      clamped = 0;
+    }
+    const [y, m, d] = targetKey.split('-').map(Number);
+    const hh = Math.floor(clamped / 60);
+    const mm = clamped % 60;
+    const localDate = new Date(y, m - 1, d, hh, mm, 0);
+    const offsetMin = -localDate.getTimezoneOffset();
+    const sign = offsetMin >= 0 ? '+' : '-';
+    const absOff = Math.abs(offsetMin);
+    const offH = pad2(Math.floor(absOff / 60));
+    const offM = pad2(absOff % 60);
+    return `${y}-${pad2(m)}-${pad2(d)}T${pad2(hh)}:${pad2(mm)}:00${sign}${offH}:${offM}`;
+  }
+
+  function buildGasEventPayload(dateKey, item) {
+    const catName = getCategory(item.category).name;
+    const descParts = [`カテゴリ: ${catName}`];
+    if (item.memo && item.memo.trim()) descParts.push(item.memo.trim());
+    descParts.push('（DayLogより自動連携）');
+    return {
+      id: item.id,
+      gcalEventId: item.gcalEventId || '',
+      title: item.title,
+      startIso: formatLocalIsoWithOffset(dateKey, item.startMin),
+      endIso: formatLocalIsoWithOffset(dateKey, item.endMin),
+      description: descParts.join('\n')
+    };
+  }
+
+  async function callGcalGas(payload, overrideConfig = null) {
+    const cfg = overrideConfig || gcalConfig;
+    const url = (cfg.url || '').trim();
+    const secret = (cfg.secret || '').trim();
+    if (!url || !secret) {
+      throw new Error('GASのURLまたは合言葉が未設定です');
+    }
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...payload, secret })
+    });
+    if (!res.ok) {
+      throw new Error(`Google Apps Script との通信に失敗しました (HTTP ${res.status})`);
+    }
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      throw new Error('GASからの応答を読み取れませんでした。デプロイ設定「アクセスできるユーザー：全員」を確認してください。');
+    }
+    if (!data || !data.ok) {
+      throw new Error((data && data.error) || 'Googleカレンダー連携でエラーが発生しました');
+    }
+    return data;
+  }
+
+  async function syncPlanUpsertToGcal(dateKey, planItem) {
+    if (!isGcalAutoEnabled() || !planItem) return;
+    try {
+      const res = await callGcalGas({
+        action: 'upsert',
+        ...buildGasEventPayload(dateKey, planItem)
+      });
+      if (res.gcalEventId) {
+        const day = peekDayData(dateKey);
+        const real = day && day.plans.find((p) => p.id === planItem.id);
+        if (real && real.gcalEventId !== res.gcalEventId) {
+          real.gcalEventId = res.gcalEventId;
+          touchDay(dateKey);
+          saveStore();
+        }
+      }
+    } catch (err) {
+      console.error('GCal upsert error:', err);
+      showToast(`Googleカレンダー反映に失敗: ${err.message}`);
+    }
+  }
+
+  async function syncPlanDeleteToGcal(dateKey, deletedPlan) {
+    if (!isGcalAutoEnabled() || !deletedPlan) return;
+    try {
+      const res = await callGcalGas({
+        action: 'delete',
+        ...buildGasEventPayload(dateKey, deletedPlan)
+      });
+      if (res.deleted) {
+        showToast(`Googleカレンダーからも「${deletedPlan.title}」を削除しました`);
+      }
+    } catch (err) {
+      console.error('GCal delete error:', err);
+      showToast(`Googleカレンダー側の削除に失敗: ${err.message}`);
+    }
+  }
+
+  async function syncPlansBatchToGcal(dateKey, plans, options = {}) {
+    const { silent = false } = options;
+    if (!isGcalConnected() || !plans || plans.length === 0) {
+      if (!silent) showToast('反映できる予定がありません');
+      return;
+    }
+    try {
+      const events = plans.map((p) => buildGasEventPayload(dateKey, p));
+      const res = await callGcalGas({ action: 'syncBatch', events });
+      const results = Array.isArray(res.results) ? res.results : [];
+      const day = peekDayData(dateKey);
+      let updatedAny = false;
+      if (day) {
+        for (const r of results) {
+          if (!r.gcalEventId) continue;
+          const real = day.plans.find((p) => p.id === r.id);
+          if (real && real.gcalEventId !== r.gcalEventId) {
+            real.gcalEventId = r.gcalEventId;
+            updatedAny = true;
+          }
+        }
+      }
+      if (updatedAny) {
+        touchDay(dateKey);
+        saveStore();
+      }
+      if (!silent) {
+        showToast(`${results.length}件の予定をGoogleカレンダーへ反映しました`);
+      }
+    } catch (err) {
+      console.error('GCal batch sync error:', err);
+      if (!silent) showToast(`Googleカレンダー反映に失敗: ${err.message}`);
+    }
+  }
+
+  async function deletePlansBatchFromGcal(dateKey, plansSnapshot) {
+    if (!isGcalAutoEnabled() || !plansSnapshot || plansSnapshot.length === 0) return;
+    try {
+      const events = plansSnapshot.map((p) => buildGasEventPayload(dateKey, p));
+      const res = await callGcalGas({ action: 'deleteBatch', events });
+      if (res.deletedCount > 0) {
+        showToast(`Googleカレンダーからも ${res.deletedCount}件 の予定を削除しました`);
+      }
+    } catch (err) {
+      console.error('GCal batch delete error:', err);
+      showToast(`Googleカレンダー側の一括削除に失敗: ${err.message}`);
+    }
+  }
+
+  function updateGcalUI() {
+    const connected = isGcalConnected();
+    const autoOn = isGcalAutoEnabled();
+
+    // Summary strip button indicator
+    el.gcalStatusDot.classList.toggle('hidden', !autoOn);
+    el.gcalBtnLabel.textContent = autoOn ? 'Googleカレンダー連携中' : 'Googleカレンダー';
+
+    // Modal status card
+    el.gcalStatusCard.classList.remove('is-synced', 'is-error');
+    if (connected) {
+      el.gcalStatusCard.classList.add('is-synced');
+      el.gcalModalBadge.textContent = autoOn ? '自動連携：オン' : '連携中（手動のみ）';
+      el.gcalCalendarName.textContent = gcalConfig.calendarName ? `対象: ${gcalConfig.calendarName}` : '';
+      el.gcalModalMessage.textContent = autoOn
+        ? 'DayLogで予定を追加・移動・編集・削除すると、Googleカレンダーにも自動で反映されます。'
+        : '自動反映はオフです。「今日の予定を今すぐ反映」から手動で送れます。';
+      el.gcalConnectedActions.classList.remove('hidden');
+    } else {
+      el.gcalModalBadge.textContent = '自動連携：未設定';
+      el.gcalCalendarName.textContent = '';
+      el.gcalModalMessage.textContent = 'Google Apps Script（無料・日本語画面）を設定すると、DayLogでの予定の「追加・移動・編集・削除」が自動でGoogleカレンダーに反映されます。';
+      el.gcalConnectedActions.classList.add('hidden');
+    }
+  }
+
+  function getGasBridgeSource(secret) {
+    const safeSecret = String(secret || 'daylog_secret').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return `const SECRET_KEY = '${safeSecret}';
+
+function doPost(e) {
+  try {
+    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
+    const data = JSON.parse(raw);
+    if (!data || data.secret !== SECRET_KEY) {
+      return jsonResponse({ ok: false, error: '合言葉（シークレットキー）が一致しません。' });
+    }
+    const cal = CalendarApp.getDefaultCalendar();
+    const action = data.action;
+
+    if (action === 'ping') {
+      return jsonResponse({ ok: true, calendarName: cal.getName() });
+    }
+    if (action === 'upsert') {
+      return jsonResponse(upsertSingleEvent_(cal, data));
+    }
+    if (action === 'delete') {
+      return jsonResponse(deleteSingleEvent_(cal, data));
+    }
+    if (action === 'syncBatch') {
+      const events = Array.isArray(data.events) ? data.events : [];
+      const results = events.map(function (ev) {
+        const r = upsertSingleEvent_(cal, ev);
+        return { id: ev.id, gcalEventId: r.gcalEventId || '' };
+      });
+      return jsonResponse({ ok: true, results: results });
+    }
+    if (action === 'deleteBatch') {
+      const events = Array.isArray(data.events) ? data.events : [];
+      let deletedCount = 0;
+      events.forEach(function (ev) {
+        const r = deleteSingleEvent_(cal, ev);
+        if (r.deleted) deletedCount++;
+      });
+      return jsonResponse({ ok: true, deletedCount: deletedCount });
+    }
+    return jsonResponse({ ok: false, error: '未対応のアクションです: ' + action });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+function upsertSingleEvent_(cal, item) {
+  const title = String(item.title || '無題の予定');
+  const startDate = new Date(item.startIso);
+  const endDate = new Date(item.endIso);
+  const description = String(item.description || '');
+  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime()) || endDate <= startDate) {
+    return { ok: false, error: '開始・終了時刻が不正です。' };
+  }
+  let ev = null;
+  if (item.gcalEventId) {
+    try { ev = cal.getEventById(item.gcalEventId); } catch (_) { ev = null; }
+  }
+  if (ev) {
+    ev.setTitle(title);
+    ev.setTime(startDate, endDate);
+    ev.setDescription(description);
+    return { ok: true, gcalEventId: ev.getId(), updated: true };
+  }
+  const created = cal.createEvent(title, startDate, endDate, { description: description });
+  return { ok: true, gcalEventId: created.getId(), created: true };
+}
+
+function deleteSingleEvent_(cal, item) {
+  if (item.gcalEventId) {
+    try {
+      const ev = cal.getEventById(item.gcalEventId);
+      if (ev) {
+        ev.deleteEvent();
+        return { ok: true, deleted: true };
+      }
+    } catch (_) {}
+  }
+  if (item.title && item.startIso && item.endIso) {
+    const startDate = new Date(item.startIso);
+    const endDate = new Date(item.endIso);
+    if (!isNaN(startDate.getTime()) && !isNaN(endDate.getTime()) && endDate > startDate) {
+      const candidates = cal.getEvents(startDate, endDate);
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        if (
+          c.getTitle() === item.title &&
+          c.getStartTime().getTime() === startDate.getTime() &&
+          c.getEndTime().getTime() === endDate.getTime()
+        ) {
+          c.deleteEvent();
+          return { ok: true, deleted: true };
+        }
+      }
+    }
+  }
+  return { ok: true, deleted: false };
+}
+
+function jsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+  }
+
+  async function copyGasCode() {
+    let secret = el.gcalSecretInput.value.trim();
+    if (!secret) {
+      secret = generateRandomSecret();
+      el.gcalSecretInput.value = secret;
+    }
+    const code = getGasBridgeSource(secret);
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast('合言葉入りのGASコードをコピーしました！Apps Scriptに貼り付けてください');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = code;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast('合言葉入りのGASコードをコピーしました！');
+    }
+  }
+
+  async function handleSaveGcalGas(e) {
+    e.preventDefault();
+    const url = el.gcalGasUrlInput.value.trim();
+    const secret = el.gcalSecretInput.value.trim();
+    const autoSync = el.toggleGcalAutoSync.checked;
+
+    if (!url || !url.startsWith('https://script.google.com/')) {
+      showToast('https://script.google.com/... で始まるウェブアプリのURLを入力してください');
+      return;
+    }
+    if (!secret) {
+      showToast('合言葉（シークレットキー）を入力してください');
+      return;
+    }
+
+    el.btnSaveGcalGas.disabled = true;
+    el.btnSaveGcalGas.textContent = '接続テスト中...';
+    try {
+      const res = await callGcalGas({ action: 'ping' }, { url, secret });
+      gcalConfig = {
+        url,
+        secret,
+        autoSync,
+        calendarName: res.calendarName || ''
+      };
+      saveGcalConfig();
+      updateGcalUI();
+      showToast(`Googleカレンダー（${gcalConfig.calendarName || '接続成功'}）と連携しました！`);
+    } catch (err) {
+      el.gcalStatusCard.classList.remove('is-synced');
+      el.gcalStatusCard.classList.add('is-error');
+      el.gcalModalBadge.textContent = '接続エラー';
+      el.gcalModalMessage.textContent = err.message;
+      showToast(err.message);
+    } finally {
+      el.btnSaveGcalGas.disabled = false;
+      el.btnSaveGcalGas.textContent = '接続テストして保存する';
+    }
+  }
+
+  function handleDisconnectGcal() {
+    if (!confirm('この端末のGoogleカレンダー自動連携を解除しますか？（予定データは消えません）')) return;
+    gcalConfig = { url: '', secret: '', autoSync: true, calendarName: '' };
+    saveGcalConfig();
+    el.gcalGasUrlInput.value = '';
+    el.gcalSecretInput.value = generateRandomSecret();
+    updateGcalUI();
+    showToast('Googleカレンダー自動連携を解除しました');
   }
 
   function openCurrentFormInGcal() {
@@ -2104,9 +2552,20 @@
       renderTimeline();
     });
 
-    // Copy all plans to log & Google Calendar upload
+    // Copy all plans to log & Google Calendar upload / GAS auto-sync
     el.btnCopyAllToLog.addEventListener('click', copyAllPlansToLog);
     el.btnOpenGcalModal.addEventListener('click', openGcalModal);
+    el.gcalGasForm.addEventListener('submit', handleSaveGcalGas);
+    el.btnCopyGasCode.addEventListener('click', copyGasCode);
+    el.btnRegenGcalSecret.addEventListener('click', () => {
+      el.gcalSecretInput.value = generateRandomSecret();
+      showToast('新しい合言葉を作成しました（GASコードもコピーし直してください）');
+    });
+    el.btnGcalSyncToday.addEventListener('click', () => {
+      const day = peekDayData(currentDateKey);
+      syncPlansBatchToGcal(currentDateKey, day ? day.plans : [], { silent: false });
+    });
+    el.btnDisconnectGcal.addEventListener('click', handleDisconnectGcal);
     el.gcalKindToggle.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-gcal-kind]');
       if (!btn) return;
@@ -2282,6 +2741,8 @@
     });
     el.btnClearToday.addEventListener('click', () => {
       if (!confirm(`${currentDateKey} の予定・記録・振り返りをすべて消去しますか？`)) return;
+      const existingDay = peekDayData(currentDateKey);
+      const plansSnapshot = existingDay && Array.isArray(existingDay.plans) ? [...existingDay.plans] : [];
       store.days[currentDateKey] = {
         plans: [],
         logs: [],
@@ -2292,6 +2753,9 @@
       closeModal('dataModal');
       renderAll();
       showToast('この日のデータを消去しました');
+      if (plansSnapshot.length > 0) {
+        deletePlansBatchFromGcal(currentDateKey, plansSnapshot);
+      }
     });
     el.btnClearAll.addEventListener('click', () => {
       if (!confirm('全日程のデータとテンプレートを完全に初期化しますか？この操作は元に戻せません。')) return;
@@ -2360,6 +2824,7 @@
     renderAll();
     updateLiveTimerUI();
     updateSyncUI();
+    updateGcalUI();
 
     // Auto-pull latest data on startup if GitHub Sync is configured
     if (syncConfig.token) {

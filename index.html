@@ -9,7 +9,7 @@
   <title>DayLog — 1日の行動予定＆実績記録</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261214" />
 </head>
 <body>
   <div class="app-shell">
@@ -103,8 +103,9 @@
         <button type="button" class="btn-subtle" id="btnCopyAllToLog" title="この日の予定をすべて実績側へコピー">
           予定 → 実績へ一括コピー
         </button>
-        <button type="button" class="btn-subtle btn-gcal" id="btnOpenGcalModal" title="予定をGoogleカレンダーへアップロード">
-          Googleカレンダーへ送る
+        <button type="button" class="btn-subtle btn-gcal" id="btnOpenGcalModal" title="Googleカレンダーとの自動連携・アップロード">
+          <span class="gcal-status-dot hidden" id="gcalStatusDot"></span>
+          <span id="gcalBtnLabel">Googleカレンダー</span>
         </button>
       </div>
     </section>
@@ -507,45 +508,105 @@
     </div>
   </div>
 
-  <!-- Modal: Google Calendar Upload (One-Way) -->
+  <!-- Modal: Google Calendar Upload & Auto-Sync (One-Way via GAS) -->
   <div class="modal-backdrop hidden" id="gcalModal" role="dialog" aria-modal="true" aria-labelledby="gcalModalTitle">
     <div class="modal-sheet">
       <div class="modal-header">
         <div class="modal-title-row">
           <span class="modal-kind-pill is-gcal">Googleカレンダー</span>
-          <h2 id="gcalModalTitle">Googleカレンダーへアップロード</h2>
+          <h2 id="gcalModalTitle">Googleカレンダー連携（片方向）</h2>
         </div>
         <button type="button" class="icon-btn" data-close-modal="gcalModal" aria-label="閉じる">✕</button>
       </div>
       <div class="modal-body">
+        <!-- Auto-Sync via Google Apps Script -->
         <div class="gcal-section">
-          <div class="gcal-section-head">
-            <h3 class="section-subhead" style="margin:0;">方法1：1件ずつワンクリック登録（いちばん簡単）</h3>
-            <div class="gcal-kind-toggle" id="gcalKindToggle">
-              <button type="button" class="gcal-toggle-btn active" data-gcal-kind="plan">予定</button>
-              <button type="button" class="gcal-toggle-btn" data-gcal-kind="log">実績</button>
+          <div class="sync-status-card" id="gcalStatusCard">
+            <div class="sync-status-row">
+              <span class="sync-badge" id="gcalModalBadge">自動連携：未設定</span>
+              <span class="sync-last-time" id="gcalCalendarName"></span>
+            </div>
+            <p class="sync-message" id="gcalModalMessage">Google Apps Script（無料・日本語画面）を設定すると、DayLogでの予定の「追加・移動・編集・削除」が自動でGoogleカレンダーに反映されます。</p>
+            <div class="sync-connected-actions hidden" id="gcalConnectedActions">
+              <button type="button" class="btn-primary" id="btnGcalSyncToday">今日の予定を今すぐ反映</button>
+              <button type="button" class="btn-danger-ghost" id="btnDisconnectGcal">連携を解除</button>
             </div>
           </div>
-          <p class="helper-text">ボタンを押すとGoogleカレンダーの登録画面が開くので、そのまま「保存」を押すだけです（PC・スマホ両対応）。</p>
-          <div id="gcalEventList" class="gcal-event-list"></div>
+
+          <form id="gcalGasForm" class="sync-form">
+            <div class="form-group">
+              <label class="field-label" for="gcalGasUrlInput">1. GASウェブアプリのURL</label>
+              <input type="url" id="gcalGasUrlInput" class="text-input" placeholder="https://script.google.com/macros/s/....../exec" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="gcalSecretInput">2. 合言葉（シークレットキー）</label>
+              <div class="token-input-row">
+                <input type="text" id="gcalSecretInput" class="text-input" placeholder="任意の英数字（例：daylog2026）" autocomplete="off" spellcheck="false" />
+                <button type="button" class="btn-secondary btn-toggle-vis" id="btnRegenGcalSecret" title="安全な合言葉を自動作成">自動作成</button>
+              </div>
+            </div>
+            <div class="setting-row" style="margin-bottom:10px;">
+              <div>
+                <strong>予定の追加・移動・削除を自動反映</strong>
+                <p class="helper-text">オフにすると手動ボタン押下時のみ反映します</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggleGcalAutoSync" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <button type="submit" class="btn-primary full-width" id="btnSaveGcalGas">接続テストして保存する</button>
+          </form>
+
+          <div class="sync-guide-box">
+            <h3 class="section-subhead">はじめての自動連携設定（約3分・日本語画面）</h3>
+            <ol class="sync-steps">
+              <li>
+                下のボタンで <strong>合言葉入りのGASコード</strong> をコピーし、Google Apps Script を開きます。
+                <div class="gcal-guide-btns">
+                  <button type="button" class="btn-primary btn-sm-inline" id="btnCopyGasCode">GASコードをコピー</button>
+                  <a href="https://script.google.com/home/start" target="_blank" rel="noopener noreferrer" class="btn-outline btn-link-sm">
+                    Apps Script を開く ↗
+                  </a>
+                </div>
+              </li>
+              <li><strong>「新しいプロジェクト」</strong> を押し、最初から書いてある文字を全部消して、コピーしたコードを貼り付けます。</li>
+              <li>右上の <strong>「デプロイ」→「新しいデプロイ」</strong> → 歯車マークから <strong>「ウェブアプリ」</strong> を選びます。</li>
+              <li>実行ユーザーを <strong>「自分」</strong>、アクセスできるユーザーを <strong>「全員」</strong> にして <strong>「デプロイ」</strong> を押します（初回のみGoogleの承認画面が出ます）。</li>
+              <li>表示された <strong>ウェブアプリのURL</strong>（<code>https://script.google.com/macros/s/.../exec</code>）を上の欄に貼り付け、<strong>「接続テストして保存する」</strong> を押せば完了です！</li>
+            </ol>
+            <p class="helper-text" style="margin-bottom:0;">※2台目のPCやスマホでも同じ「URL」と「合言葉」を入力すると、どの端末からの削除・移動も自動でGoogleカレンダーに反映されます。</p>
+          </div>
         </div>
 
-        <div class="gcal-section">
-          <h3 class="section-subhead">方法2：まとめて一括アップロード（.icsファイル）</h3>
-          <p class="helper-text">予定が多い日は、まとめて1つのファイルに保存してGoogleカレンダーに取り込めます。</p>
-          <div class="data-actions-grid">
-            <button type="button" class="btn-primary" id="btnExportDayPlanIcs">この日の「予定」を保存 (.ics)</button>
-            <button type="button" class="btn-outline" id="btnExportDayLogIcs">この日の「実績」を保存 (.ics)</button>
-            <button type="button" class="btn-outline" id="btnExportAllPlanIcs">全日程の「予定」を保存 (.ics)</button>
-            <a href="https://calendar.google.com/calendar/u/0/r/settings/export" target="_blank" rel="noopener noreferrer" class="btn-outline btn-link-center">
-              インポート画面を開く ↗
-            </a>
+        <!-- Manual Fallback Options -->
+        <details class="gcal-details">
+          <summary class="gcal-details-summary">設定なしで手動登録する（ワンクリック登録 ／ .ics一括保存）</summary>
+          <div class="gcal-details-body">
+            <div class="gcal-section">
+              <div class="gcal-section-head">
+                <h3 class="section-subhead" style="margin:0;">1件ずつワンクリック登録</h3>
+                <div class="gcal-kind-toggle" id="gcalKindToggle">
+                  <button type="button" class="gcal-toggle-btn active" data-gcal-kind="plan">予定</button>
+                  <button type="button" class="gcal-toggle-btn" data-gcal-kind="log">実績</button>
+                </div>
+              </div>
+              <div id="gcalEventList" class="gcal-event-list"></div>
+            </div>
+
+            <div class="gcal-section">
+              <h3 class="section-subhead">.icsファイルで一括保存</h3>
+              <div class="data-actions-grid">
+                <button type="button" class="btn-outline" id="btnExportDayPlanIcs">この日の「予定」を保存 (.ics)</button>
+                <button type="button" class="btn-outline" id="btnExportDayLogIcs">この日の「実績」を保存 (.ics)</button>
+                <button type="button" class="btn-outline" id="btnExportAllPlanIcs">全日程の「予定」を保存 (.ics)</button>
+                <a href="https://calendar.google.com/calendar/u/0/r/settings/export" target="_blank" rel="noopener noreferrer" class="btn-outline btn-link-center">
+                  インポート画面を開く ↗
+                </a>
+              </div>
+            </div>
           </div>
-          <ol class="sync-steps" style="margin-top:10px; margin-bottom:0;">
-            <li>上のボタンで <code>.ics</code> ファイルをPCに保存します。</li>
-            <li><strong>「インポート画面を開く ↗」</strong> を押し、保存したファイルを選んで <strong>「インポート」</strong> を押すと一括で追加されます。</li>
-          </ol>
-        </div>
+        </details>
       </div>
     </div>
   </div>
@@ -553,6 +614,6 @@
   <!-- Toast notification -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261214"></script>
 </body>
 </html>
