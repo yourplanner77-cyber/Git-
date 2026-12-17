@@ -228,17 +228,22 @@
   }
 
   function minutesToTimeStr(min) {
-    const clamped = Math.max(0, Math.min(1440, Math.round(min)));
+    const clamped = Math.max(0, Math.min(2880, Math.round(min)));
     if (clamped === 1440) return '24:00';
+    if (clamped > 1440) {
+      const next = clamped - 1440;
+      if (next === 1440) return '翌24:00';
+      return `翌${pad2(Math.floor(next / 60))}:${pad2(next % 60)}`;
+    }
     const h = Math.floor(clamped / 60);
     const m = clamped % 60;
     return `${pad2(h)}:${pad2(m)}`;
   }
 
   function minutesToInputTime(min) {
-    const clamped = Math.max(0, Math.min(1439, Math.round(min)));
-    const h = Math.floor(clamped / 60);
-    const m = clamped % 60;
+    const normalized = ((Math.round(min) % 1440) + 1440) % 1440;
+    const h = Math.floor(normalized / 60);
+    const m = normalized % 60;
     return `${pad2(h)}:${pad2(m)}`;
   }
 
@@ -344,12 +349,16 @@
     entryForm: document.getElementById('entryForm'),
     entryId: document.getElementById('entryId'),
     entryKind: document.getElementById('entryKind'),
+    entryDateKey: document.getElementById('entryDateKey'),
+    entrySourceDateNote: document.getElementById('entrySourceDateNote'),
     entryKindPill: document.getElementById('entryKindPill'),
     entryModalTitle: document.getElementById('entryModalTitle'),
     kindSwitcher: document.getElementById('kindSwitcher'),
     entryTitle: document.getElementById('entryTitle'),
     entryStart: document.getElementById('entryStart'),
     entryEnd: document.getElementById('entryEnd'),
+    entryEndNextDay: document.getElementById('entryEndNextDay'),
+    entryTimePreview: document.getElementById('entryTimePreview'),
     categoryPicker: document.getElementById('categoryPicker'),
     logMoodGroup: document.getElementById('logMoodGroup'),
     moodPicker: document.getElementById('moodPicker'),
@@ -468,20 +477,70 @@
   /* ---------------------------------------------------------
      Time Range Calculation
      --------------------------------------------------------- */
+  /* ---------------------------------------------------------
+     Cross-Midnight Display Helpers & Time Range Calculation
+     --------------------------------------------------------- */
+  function getDisplayEntriesForDate(dateKey, kind) {
+    const prop = kind === 'log' ? 'logs' : 'plans';
+    const result = [];
+
+    // 1. Carryover entries from previous day (endMin > 1440)
+    const prevKey = addDays(dateKey, -1);
+    const prevDay = peekDayData(prevKey);
+    if (prevDay && Array.isArray(prevDay[prop])) {
+      for (const item of prevDay[prop]) {
+        if (item.endMin > 1440) {
+          const carryEnd = Math.min(1440, item.endMin - 1440);
+          if (carryEnd > 0) {
+            result.push({
+              ...item,
+              _sourceDateKey: prevKey,
+              _isCarryover: true,
+              _continuesNext: false,
+              _displayStartMin: 0,
+              _displayEndMin: carryEnd
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Entries starting on dateKey
+    const day = peekDayData(dateKey);
+    if (day && Array.isArray(day[prop])) {
+      for (const item of day[prop]) {
+        const dispStart = Math.max(0, Math.min(1439, item.startMin));
+        const dispEnd = Math.min(1440, item.endMin);
+        if (dispEnd > dispStart) {
+          result.push({
+            ...item,
+            _sourceDateKey: dateKey,
+            _isCarryover: false,
+            _continuesNext: item.endMin > 1440,
+            _displayStartMin: dispStart,
+            _displayEndMin: dispEnd
+          });
+        }
+      }
+    }
+
+    return result;
+  }
+
   function getVisibleHourBounds() {
     const [prefStart, prefEnd] = (store.settings.timeRange || '5-24').split('-').map(Number);
-    const day = peekDayData(currentDateKey);
     let startHour = prefStart;
     let endHour = prefEnd;
 
-    if (day) {
-      const all = [...(day.plans || []), ...(day.logs || [])];
-      for (const item of all) {
-        const sH = Math.floor(item.startMin / 60);
-        const eH = Math.ceil(item.endMin / 60);
-        if (sH < startHour) startHour = sH;
-        if (eH > endHour) endHour = eH;
-      }
+    const all = [
+      ...getDisplayEntriesForDate(currentDateKey, 'plan'),
+      ...getDisplayEntriesForDate(currentDateKey, 'log')
+    ];
+    for (const item of all) {
+      const sH = Math.floor(item._displayStartMin / 60);
+      const eH = Math.ceil(item._displayEndMin / 60);
+      if (sH < startHour) startHour = sH;
+      if (eH > endHour) endHour = eH;
     }
     return { startHour: Math.max(0, startHour), endHour: Math.min(24, Math.max(startHour + 1, endHour)) };
   }
@@ -499,7 +558,7 @@
 
     const sorted = items
       .map((item) => ({ ...item }))
-      .sort((a, b) => (a.startMin - b.startMin) || ((b.endMin - b.startMin) - (a.endMin - a.startMin)));
+      .sort((a, b) => (a._displayStartMin - b._displayStartMin) || ((b._displayEndMin - b._displayStartMin) - (a._displayEndMin - a._displayStartMin)));
 
     // Partition into connected overlapping clusters
     const clusters = [];
@@ -507,13 +566,13 @@
     let clusterEnd = -1;
 
     for (const ev of sorted) {
-      if (currentCluster.length === 0 || ev.startMin < clusterEnd) {
+      if (currentCluster.length === 0 || ev._displayStartMin < clusterEnd) {
         currentCluster.push(ev);
-        clusterEnd = Math.max(clusterEnd, ev.endMin);
+        clusterEnd = Math.max(clusterEnd, ev._displayEndMin);
       } else {
         clusters.push(currentCluster);
         currentCluster = [ev];
-        clusterEnd = ev.endMin;
+        clusterEnd = ev._displayEndMin;
       }
     }
     if (currentCluster.length > 0) clusters.push(currentCluster);
@@ -524,15 +583,15 @@
       for (const ev of cluster) {
         let placedCol = -1;
         for (let c = 0; c < colEndTimes.length; c++) {
-          if (colEndTimes[c] <= ev.startMin) {
+          if (colEndTimes[c] <= ev._displayStartMin) {
             placedCol = c;
-            colEndTimes[c] = ev.endMin;
+            colEndTimes[c] = ev._displayEndMin;
             break;
           }
         }
         if (placedCol === -1) {
           placedCol = colEndTimes.length;
-          colEndTimes.push(ev.endMin);
+          colEndTimes.push(ev._displayEndMin);
         }
         ev._col = placedCol;
       }
@@ -566,12 +625,11 @@
   }
 
   function renderSummaryStats() {
-    const day = peekDayData(currentDateKey);
-    const plans = day ? day.plans : [];
-    const logs = day ? day.logs : [];
+    const plans = getDisplayEntriesForDate(currentDateKey, 'plan');
+    const logs = getDisplayEntriesForDate(currentDateKey, 'log');
 
-    const planMins = plans.reduce((acc, p) => acc + Math.max(0, p.endMin - p.startMin), 0);
-    const logMins = logs.reduce((acc, l) => acc + Math.max(0, l.endMin - l.startMin), 0);
+    const planMins = plans.reduce((acc, p) => acc + Math.max(0, p._displayEndMin - p._displayStartMin), 0);
+    const logMins = logs.reduce((acc, l) => acc + Math.max(0, l._displayEndMin - l._displayStartMin), 0);
     const diff = logMins - planMins;
 
     el.statPlanTotal.textContent = formatDuration(planMins);
@@ -606,10 +664,9 @@
     el.slotsPlan.innerHTML = slotsPlanHtml;
     el.slotsLog.innerHTML = slotsLogHtml;
 
-    // Render Events
-    const day = peekDayData(currentDateKey);
-    renderLaneEvents(el.eventsPlan, day ? day.plans : [], 'plan', startHour, hourPx);
-    renderLaneEvents(el.eventsLog, day ? day.logs : [], 'log', startHour, hourPx);
+    // Render Events (including carryover from previous day)
+    renderLaneEvents(el.eventsPlan, getDisplayEntriesForDate(currentDateKey, 'plan'), 'plan', startHour, hourPx);
+    renderLaneEvents(el.eventsLog, getDisplayEntriesForDate(currentDateKey, 'log'), 'log', startHour, hourPx);
 
     updateNowLine(startHour, endHour, hourPx);
   }
@@ -620,10 +677,12 @@
 
     for (const item of laidOut) {
       const cat = getCategory(item.category);
-      const startOffsetMin = item.startMin - startHour * 60;
-      const durationMin = Math.max(5, item.endMin - item.startMin);
+      const dispStart = item._displayStartMin;
+      const dispEnd = item._displayEndMin;
+      const startOffsetMin = dispStart - startHour * 60;
+      const dispDurationMin = Math.max(5, dispEnd - dispStart);
       const topPx = (startOffsetMin / 60) * hourPx + 1;
-      const heightPx = Math.max(24, (durationMin / 60) * hourPx - 2);
+      const heightPx = Math.max(24, (dispDurationMin / 60) * hourPx - 2);
 
       const widthPct = 100 / item._totalCols;
       const leftPct = item._col * widthPct;
@@ -631,6 +690,8 @@
       const block = document.createElement('div');
       block.className = 'event-block';
       if (heightPx < 40) block.classList.add('is-compact');
+      if (item._continuesNext) block.classList.add('is-continues-next');
+      if (item._isCarryover) block.classList.add('is-carryover');
 
       block.style.top = `${topPx}px`;
       block.style.height = `${heightPx}px`;
@@ -640,7 +701,9 @@
       block.style.setProperty('--cat-bg', cat.bg);
       block.style.setProperty('--cat-border', cat.border);
 
-      const timeStr = `${minutesToTimeStr(item.startMin)}–${minutesToTimeStr(item.endMin)}`;
+      const timeStr = item._isCarryover
+        ? `前日${minutesToTimeStr(item.startMin)}–${minutesToTimeStr(dispEnd)}`
+        : `${minutesToTimeStr(item.startMin)}–${minutesToTimeStr(item.endMin)}`;
       const durStr = formatDuration(item.endMin - item.startMin);
 
       if (heightPx < 40) {
@@ -649,19 +712,23 @@
           <span class="event-title">${escapeHtml(item.title)}</span>
         `;
       } else {
-        const copyBtnHtml = kind === 'plan'
+        const copyBtnHtml = (kind === 'plan' && !item._isCarryover)
           ? `<button type="button" class="event-quick-copy" data-copy-plan="${escapeHtml(item.id)}" title="実績へコピー">→記録</button>`
-          : '';
+          : (item._isCarryover ? '<span class="carryover-chip">前日から継続</span>' : '');
         const memoHtml = (item.memo && heightPx >= 64)
           ? `<div class="event-memo">${escapeHtml(item.memo)}</div>`
           : '';
         const moodHtml = (kind === 'log' && item.mood && MOODS[item.mood])
           ? `<span class="event-mood-badge">${escapeHtml(MOODS[item.mood])}</span>`
           : '';
+        const overnightTag = item._continuesNext
+          ? `<span class="carryover-chip">翌日へ継続</span>`
+          : '';
         const badgesHtml = heightPx >= 52
           ? `<div class="event-badges">
                <span class="event-cat-tag">${escapeHtml(cat.name)}</span>
                <span class="event-mood-badge">${escapeHtml(durStr)}</span>
+               ${overnightTag}
                ${moodHtml}
              </div>`
           : '';
@@ -677,11 +744,13 @@
         `;
       }
 
-      // Bottom edge resize handle (mouse drag to adjust duration)
-      const resizeHandle = document.createElement('div');
-      resizeHandle.className = 'event-resize-handle';
-      resizeHandle.title = '上下にドラッグして長さを変更（Shiftキーで5分刻み）';
-      block.appendChild(resizeHandle);
+      // Bottom edge resize handle (mouse drag to adjust duration; hidden on start-day of overnight event where end is on next day)
+      if (!item._continuesNext) {
+        const resizeHandle = document.createElement('div');
+        resizeHandle.className = 'event-resize-handle';
+        resizeHandle.title = '上下にドラッグして長さを変更（Shiftキーで5分刻み）';
+        block.appendChild(resizeHandle);
+      }
 
       // Mouse drag to move time or resize duration
       block.addEventListener('pointerdown', (e) => {
@@ -689,10 +758,14 @@
         if (e.target.closest('button')) return;
 
         const isResize = Boolean(e.target.closest('.event-resize-handle'));
+        // On a carryover block from previous day, only bottom-edge resize is draggable (clicking body opens editor)
+        if (item._isCarryover && !isResize) return;
+
         const originY = e.clientY;
         const originStartMin = item.startMin;
         const originEndMin = item.endMin;
         const durationMin = Math.max(5, originEndMin - originStartMin);
+        const sourceKey = item._sourceDateKey;
 
         let moved = false;
         let curStartMin = originStartMin;
@@ -703,7 +776,7 @@
 
         const updatePillPos = (clientX, clientY) => {
           if (!dragPill) return;
-          const x = Math.min(window.innerWidth - 190, Math.max(8, clientX + 14));
+          const x = Math.min(window.innerWidth - 210, Math.max(8, clientX + 14));
           const y = Math.min(window.innerHeight - 40, Math.max(8, clientY - 18));
           dragPill.style.left = `${x}px`;
           dragPill.style.top = `${y}px`;
@@ -728,17 +801,32 @@
 
           if (isResize) {
             curStartMin = originStartMin;
-            curEndMin = Math.max(originStartMin + step, Math.min(1440, originEndMin + snappedDelta));
-            const newHeightPx = Math.max(24, ((curEndMin - curStartMin) / 60) * hourPx - 2);
-            block.style.height = `${newHeightPx}px`;
+            if (item._isCarryover) {
+              const originCarryEnd = originEndMin - 1440;
+              const newCarryEnd = Math.max(step, Math.min(1440, originCarryEnd + snappedDelta));
+              curEndMin = 1440 + newCarryEnd;
+              const newHeightPx = Math.max(24, (newCarryEnd / 60) * hourPx - 2);
+              block.style.height = `${newHeightPx}px`;
+            } else {
+              curEndMin = Math.max(originStartMin + step, Math.min(1440, originEndMin + snappedDelta));
+              const newHeightPx = Math.max(24, ((curEndMin - curStartMin) / 60) * hourPx - 2);
+              block.style.height = `${newHeightPx}px`;
+            }
           } else {
-            curStartMin = Math.max(0, Math.min(1440 - durationMin, originStartMin + snappedDelta));
+            // Moving start-day block: allow moving start up to 23:45 (crossing midnight automatically if duration extends past 24:00)
+            const maxStart = Math.min(1440 - step, 2880 - durationMin);
+            curStartMin = Math.max(0, Math.min(maxStart, originStartMin + snappedDelta));
             curEndMin = curStartMin + durationMin;
+            const visibleEnd = Math.min(1440, curEndMin);
             const newTopPx = ((curStartMin - startHour * 60) / 60) * hourPx + 1;
+            const newHeightPx = Math.max(24, ((visibleEnd - curStartMin) / 60) * hourPx - 2);
             block.style.top = `${newTopPx}px`;
+            block.style.height = `${newHeightPx}px`;
           }
 
-          const previewTime = `${minutesToTimeStr(curStartMin)}–${minutesToTimeStr(curEndMin)}`;
+          const previewTime = item._isCarryover
+            ? `前日${minutesToTimeStr(curStartMin)}–${minutesToTimeStr(curEndMin - 1440)}`
+            : `${minutesToTimeStr(curStartMin)}–${minutesToTimeStr(curEndMin)}`;
           if (timeLabelEl) timeLabelEl.textContent = previewTime;
           if (dragPill) {
             dragPill.textContent = `${minutesToTimeStr(curStartMin)} 〜 ${minutesToTimeStr(curEndMin)}（${formatDuration(curEndMin - curStartMin)}）`;
@@ -762,7 +850,7 @@
           setTimeout(() => { block._suppressClick = false; }, 0);
 
           if (commit && (curStartMin !== originStartMin || curEndMin !== originEndMin)) {
-            const day = touchDay(currentDateKey);
+            const day = touchDay(sourceKey);
             const list = kind === 'log' ? day.logs : day.plans;
             const realItem = list.find((entry) => entry.id === item.id);
             if (realItem) {
@@ -772,7 +860,7 @@
               renderAll();
               showToast(`「${realItem.title}」を ${minutesToTimeStr(curStartMin)}〜${minutesToTimeStr(curEndMin)} に変更しました`);
               if (kind === 'plan') {
-                syncPlanUpsertToGcal(currentDateKey, realItem);
+                syncPlanUpsertToGcal(sourceKey, realItem);
               }
               return;
             }
@@ -796,10 +884,10 @@
         const copyTrigger = e.target.closest('[data-copy-plan]');
         if (copyTrigger) {
           e.stopPropagation();
-          copySinglePlanToLog(item.id);
+          copySinglePlanToLog(item.id, item._sourceDateKey);
           return;
         }
-        openEntryModal(kind, { entry: item });
+        openEntryModal(kind, { entry: item, sourceDateKey: item._sourceDateKey });
       });
 
       frag.appendChild(block);
@@ -828,22 +916,24 @@
 
   function renderInsights() {
     const day = peekDayData(currentDateKey);
-    const plans = day ? day.plans : [];
-    const logs = day ? day.logs : [];
+    const ownPlans = day ? day.plans : [];
+    const ownLogs = day ? day.logs : [];
+    const dispPlans = getDisplayEntriesForDate(currentDateKey, 'plan');
+    const dispLogs = getDisplayEntriesForDate(currentDateKey, 'log');
     const reflection = (day && day.reflection) ? day.reflection : { rating: 0, good: '', improve: '' };
 
-    // 1. Category Comparison Chart
+    // 1. Category Comparison Chart (minutes belonging to currentDateKey)
     const totals = {};
     for (const cat of CATEGORIES) {
       totals[cat.id] = { cat, plan: 0, log: 0 };
     }
-    for (const p of plans) {
+    for (const p of dispPlans) {
       const id = totals[p.category] ? p.category : 'other';
-      totals[id].plan += Math.max(0, p.endMin - p.startMin);
+      totals[id].plan += Math.max(0, p._displayEndMin - p._displayStartMin);
     }
-    for (const l of logs) {
+    for (const l of dispLogs) {
       const id = totals[l.category] ? l.category : 'other';
-      totals[id].log += Math.max(0, l.endMin - l.startMin);
+      totals[id].log += Math.max(0, l._displayEndMin - l._displayStartMin);
     }
 
     const activeRows = Object.values(totals).filter((r) => r.plan > 0 || r.log > 0);
@@ -873,8 +963,8 @@
     }
 
     // 2. Today's Plan Checklist (shows whether copied/logged)
-    const linkedIds = new Set(logs.map((l) => l.linkedPlanId).filter(Boolean));
-    const sortedPlans = [...plans].sort((a, b) => a.startMin - b.startMin);
+    const linkedIds = new Set(ownLogs.map((l) => l.linkedPlanId).filter(Boolean));
+    const sortedPlans = [...ownPlans].sort((a, b) => a.startMin - b.startMin);
     const loggedCount = sortedPlans.filter((p) => linkedIds.has(p.id)).length;
     el.planCheckSummary.textContent = `${loggedCount} / ${sortedPlans.length} 記録済`;
 
@@ -958,17 +1048,70 @@
     el.btnAddSingleToGcal.classList.toggle('hidden', !isEditing);
   }
 
+  function resolveEntryFormMinutes() {
+    const startMin = inputTimeToMinutes(el.entryStart.value);
+    const rawEndMin = inputTimeToMinutes(el.entryEnd.value);
+    const isNextDay = Boolean(el.entryEndNextDay.checked);
+
+    let endMin;
+    if (isNextDay) {
+      // Next day: 00:00 means 24:00 (1440), 02:00 means 翌02:00 (1560), etc.
+      endMin = 1440 + rawEndMin;
+    } else if (el.entryEnd.value === '00:00' && startMin > 0) {
+      endMin = 1440;
+    } else {
+      endMin = rawEndMin;
+    }
+    return { startMin, endMin };
+  }
+
+  function updateEntryTimePreview() {
+    const { startMin, endMin } = resolveEntryFormMinutes();
+    const diff = endMin - startMin;
+    el.entryTimePreview.classList.remove('is-overnight');
+    if (diff <= 0) {
+      el.entryTimePreview.textContent = '時刻を確認してください';
+      return;
+    }
+    if (diff > 1440) {
+      el.entryTimePreview.textContent = '24時間以内で設定してください';
+      return;
+    }
+    if (endMin > 1440) {
+      el.entryTimePreview.classList.add('is-overnight');
+      el.entryTimePreview.textContent = `日またぎ：${minutesToTimeStr(startMin)}〜${minutesToTimeStr(endMin)}（${formatDuration(diff)}）`;
+    } else {
+      el.entryTimePreview.textContent = `${minutesToTimeStr(startMin)}〜${minutesToTimeStr(endMin)}（${formatDuration(diff)}）`;
+    }
+  }
+
   function openEntryModal(kind, options = {}) {
     const entry = options.entry || null;
     const isEditing = Boolean(entry);
+    const sourceDateKey = options.sourceDateKey || (entry && entry._sourceDateKey) || currentDateKey;
 
     el.entryId.value = isEditing ? entry.id : '';
+    el.entryDateKey.value = sourceDateKey;
     setModalKindUI(kind, isEditing);
+
+    if (sourceDateKey !== currentDateKey) {
+      el.entrySourceDateNote.textContent = `※ 前日（${sourceDateKey}）から日をまたぐ予定を編集しています`;
+      el.entrySourceDateNote.classList.remove('hidden');
+    } else {
+      el.entrySourceDateNote.classList.add('hidden');
+      el.entrySourceDateNote.textContent = '';
+    }
 
     if (isEditing) {
       el.entryTitle.value = entry.title || '';
       el.entryStart.value = minutesToInputTime(entry.startMin);
-      el.entryEnd.value = entry.endMin >= 1440 ? '00:00' : minutesToInputTime(entry.endMin);
+      const isOvernight = entry.endMin > 1440;
+      el.entryEndNextDay.checked = isOvernight;
+      if (isOvernight) {
+        el.entryEnd.value = minutesToInputTime(entry.endMin - 1440);
+      } else {
+        el.entryEnd.value = entry.endMin === 1440 ? '00:00' : minutesToInputTime(entry.endMin);
+      }
       el.entryMemo.value = entry.memo || '';
       selectedCategory = entry.category || 'work';
       selectedMood = entry.mood || '';
@@ -977,17 +1120,23 @@
       const now = new Date();
       const defaultStart = typeof options.startMin === 'number'
         ? options.startMin
-        : Math.min(23 * 60, Math.floor((now.getHours() * 60 + now.getMinutes()) / 15) * 15);
-      const defaultEnd = Math.min(1440, defaultStart + 60);
+        : Math.min(23 * 60 + 45, Math.floor((now.getHours() * 60 + now.getMinutes()) / 15) * 15);
+      const defaultEnd = defaultStart + 60;
+      const isOvernight = defaultEnd > 1440;
 
       el.entryTitle.value = '';
       el.entryStart.value = minutesToInputTime(defaultStart);
-      el.entryEnd.value = defaultEnd >= 1440 ? '00:00' : minutesToInputTime(defaultEnd);
+      el.entryEndNextDay.checked = isOvernight;
+      el.entryEnd.value = isOvernight
+        ? minutesToInputTime(defaultEnd - 1440)
+        : (defaultEnd === 1440 ? '00:00' : minutesToInputTime(defaultEnd));
       el.entryMemo.value = '';
       selectedCategory = 'work';
       selectedMood = '';
       el.btnDeleteEntry.classList.add('hidden');
     }
+
+    updateEntryTimePreview();
 
     buildCategoryPicker(el.categoryPicker, selectedCategory, (cid) => {
       selectedCategory = cid;
@@ -1008,24 +1157,29 @@
     e.preventDefault();
     const id = el.entryId.value;
     const kind = el.entryKind.value === 'log' ? 'log' : 'plan';
+    const targetDateKey = el.entryDateKey.value || currentDateKey;
     const title = el.entryTitle.value.trim();
     if (!title) {
       showToast('内容・タイトルを入力してください');
       return;
     }
 
-    const startMin = inputTimeToMinutes(el.entryStart.value);
-    let endMin = inputTimeToMinutes(el.entryEnd.value);
-    if (el.entryEnd.value === '00:00' && startMin > 0) {
-      endMin = 1440;
+    let { startMin, endMin } = resolveEntryFormMinutes();
+    if (!el.entryEndNextDay.checked && endMin <= startMin) {
+      // Automatically interpret earlier end time as next day if user didn't check the box
+      endMin = 1440 + inputTimeToMinutes(el.entryEnd.value);
     }
 
     if (endMin <= startMin) {
       showToast('終了時刻は開始時刻より後に設定してください');
       return;
     }
+    if (endMin - startMin > 1440) {
+      showToast('1件の予定は24時間以内で設定してください');
+      return;
+    }
 
-    const day = touchDay(currentDateKey);
+    const day = touchDay(targetDateKey);
     const list = kind === 'log' ? day.logs : day.plans;
 
     let savedItem = null;
@@ -1063,16 +1217,17 @@
     renderAll();
 
     if (kind === 'plan' && savedItem) {
-      syncPlanUpsertToGcal(currentDateKey, savedItem);
+      syncPlanUpsertToGcal(targetDateKey, savedItem);
     }
   }
 
   function handleDeleteEntry() {
     const id = el.entryId.value;
     const kind = el.entryKind.value === 'log' ? 'log' : 'plan';
+    const targetDateKey = el.entryDateKey.value || currentDateKey;
     if (!id) return;
 
-    const day = touchDay(currentDateKey);
+    const day = touchDay(targetDateKey);
     let deletedPlan = null;
     if (kind === 'log') {
       day.logs = day.logs.filter((item) => item.id !== id);
@@ -1086,15 +1241,16 @@
     showToast('削除しました');
 
     if (kind === 'plan' && deletedPlan) {
-      syncPlanDeleteToGcal(currentDateKey, deletedPlan);
+      syncPlanDeleteToGcal(targetDateKey, deletedPlan);
     }
   }
 
   /* ---------------------------------------------------------
      Copy Plan -> Log
      --------------------------------------------------------- */
-  function copySinglePlanToLog(planId) {
-    const day = touchDay(currentDateKey);
+  function copySinglePlanToLog(planId, sourceDateKey = currentDateKey) {
+    const targetDateKey = sourceDateKey || currentDateKey;
+    const day = touchDay(targetDateKey);
     const plan = day.plans.find((p) => p.id === planId);
     if (!plan) return;
 
@@ -1225,10 +1381,11 @@
     const startMin = startDate.getHours() * 60 + startDate.getMinutes();
     let endMin = endDate.getHours() * 60 + endDate.getMinutes();
     if (formatDateKey(endDate) !== targetDateKey) {
-      endMin = 1440;
+      const elapsedMin = Math.max(5, Math.min(1440, Math.round((endDate.getTime() - startDate.getTime()) / 60000)));
+      endMin = Math.min(2880, startMin + elapsedMin);
     }
     if (endMin <= startMin) {
-      endMin = Math.min(1440, startMin + 5);
+      endMin = Math.min(2880, startMin + 5);
     }
 
     const day = touchDay(targetDateKey);
@@ -1272,8 +1429,11 @@
       const isToday = key === todayKey;
       const isSelected = key === currentDateKey;
       const dayData = peekDayData(key);
-      const hasPlan = dayData && dayData.plans && dayData.plans.length > 0;
-      const hasLog = dayData && dayData.logs && dayData.logs.length > 0;
+      const prevDayData = peekDayData(addDays(key, -1));
+      const hasPlan = (dayData && dayData.plans && dayData.plans.length > 0) ||
+        (prevDayData && prevDayData.plans && prevDayData.plans.some((p) => p.endMin > 1440));
+      const hasLog = (dayData && dayData.logs && dayData.logs.length > 0) ||
+        (prevDayData && prevDayData.logs && prevDayData.logs.some((l) => l.endMin > 1440));
 
       const classes = ['cal-day'];
       if (isOther) classes.push('is-other-month');
@@ -1908,15 +2068,13 @@
      Google Calendar One-Way Upload (Template URL & .ics)
      --------------------------------------------------------- */
   function formatLocalIcsDateTime(dateKey, min) {
-    let targetKey = dateKey;
-    let clamped = Math.max(0, Math.min(1440, Math.round(min)));
-    if (clamped === 1440) {
-      targetKey = addDays(dateKey, 1);
-      clamped = 0;
-    }
+    const clamped = Math.max(0, Math.min(2880, Math.round(min)));
+    const dayOffset = Math.floor(clamped / 1440);
+    const remMin = clamped % 1440;
+    const targetKey = dayOffset > 0 ? addDays(dateKey, dayOffset) : dateKey;
     const [y, m, d] = targetKey.split('-');
-    const hh = pad2(Math.floor(clamped / 60));
-    const mm = pad2(clamped % 60);
+    const hh = pad2(Math.floor(remMin / 60));
+    const mm = pad2(remMin % 60);
     return `${y}${m}${d}T${hh}${mm}00`;
   }
 
@@ -2106,15 +2264,13 @@
   }
 
   function formatLocalIsoWithOffset(dateKey, min) {
-    let targetKey = dateKey;
-    let clamped = Math.max(0, Math.min(1440, Math.round(min)));
-    if (clamped === 1440) {
-      targetKey = addDays(dateKey, 1);
-      clamped = 0;
-    }
+    const clamped = Math.max(0, Math.min(2880, Math.round(min)));
+    const dayOffset = Math.floor(clamped / 1440);
+    const remMin = clamped % 1440;
+    const targetKey = dayOffset > 0 ? addDays(dateKey, dayOffset) : dateKey;
     const [y, m, d] = targetKey.split('-').map(Number);
-    const hh = Math.floor(clamped / 60);
-    const mm = clamped % 60;
+    const hh = Math.floor(remMin / 60);
+    const mm = remMin % 60;
     const localDate = new Date(y, m - 1, d, hh, mm, 0);
     const offsetMin = -localDate.getTimezoneOffset();
     const sign = offsetMin >= 0 ? '+' : '-';
@@ -2466,14 +2622,16 @@ function jsonResponse(obj) {
       return;
     }
     const kind = el.entryKind.value === 'log' ? 'log' : 'plan';
-    const startMin = inputTimeToMinutes(el.entryStart.value);
-    let endMin = inputTimeToMinutes(el.entryEnd.value);
-    if (el.entryEnd.value === '00:00' && startMin > 0) endMin = 1440;
-    if (endMin <= startMin) {
-      showToast('終了時刻は開始時刻より後に設定してください');
+    const targetDateKey = el.entryDateKey.value || currentDateKey;
+    let { startMin, endMin } = resolveEntryFormMinutes();
+    if (!el.entryEndNextDay.checked && endMin <= startMin) {
+      endMin = 1440 + inputTimeToMinutes(el.entryEnd.value);
+    }
+    if (endMin <= startMin || endMin - startMin > 1440) {
+      showToast('時刻を確認してください（24時間以内）');
       return;
     }
-    const url = buildGoogleCalendarUrl(currentDateKey, {
+    const url = buildGoogleCalendarUrl(targetDateKey, {
       title,
       startMin,
       endMin,
@@ -2612,12 +2770,35 @@ function jsonResponse(obj) {
       setModalKindUI(btn.dataset.kind, false);
     });
 
+    el.entryStart.addEventListener('change', () => {
+      updateEntryTimePreview();
+    });
+    el.entryEnd.addEventListener('change', () => {
+      const s = inputTimeToMinutes(el.entryStart.value);
+      const e = inputTimeToMinutes(el.entryEnd.value);
+      // Auto-check "next day" when user picks an end time earlier than start time (e.g. 22:00 -> 02:00)
+      if (e > 0 && e <= s) {
+        el.entryEndNextDay.checked = true;
+      } else if (e > s && el.entryEndNextDay.checked) {
+        // Keep user choice if they explicitly checked next day, just refresh preview
+      }
+      updateEntryTimePreview();
+    });
+    el.entryEndNextDay.addEventListener('change', updateEntryTimePreview);
+
     document.querySelectorAll('.chip-btn[data-dur]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const dur = Number(btn.dataset.dur);
         const startMin = inputTimeToMinutes(el.entryStart.value);
-        const endMin = Math.min(1440, startMin + dur);
-        el.entryEnd.value = endMin >= 1440 ? '00:00' : minutesToInputTime(endMin);
+        const endMin = Math.min(startMin + 1440, startMin + dur);
+        if (endMin > 1440) {
+          el.entryEndNextDay.checked = true;
+          el.entryEnd.value = minutesToInputTime(endMin - 1440);
+        } else {
+          el.entryEndNextDay.checked = false;
+          el.entryEnd.value = endMin === 1440 ? '00:00' : minutesToInputTime(endMin);
+        }
+        updateEntryTimePreview();
       });
     });
 
@@ -2632,8 +2813,9 @@ function jsonResponse(obj) {
     el.btnDeleteEntry.addEventListener('click', handleDeleteEntry);
     el.btnCopySingleToLog.addEventListener('click', () => {
       const planId = el.entryId.value;
+      const sourceDateKey = el.entryDateKey.value || currentDateKey;
       closeModal('entryModal');
-      copySinglePlanToLog(planId);
+      copySinglePlanToLog(planId, sourceDateKey);
     });
     el.btnAddSingleToGcal.addEventListener('click', openCurrentFormInGcal);
 
